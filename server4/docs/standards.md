@@ -13,7 +13,7 @@ Make new code predictable without changing the externally visible protocol.
    shapes. The Python annotation does not validate runtime payloads;
    validate at trust boundaries.
 4. A manager module owns one concern. `server_manager` handles sockets and
-   routing, `request_manager` handles client commands and rooms,
+   routing, `request_manager` handles client commands, `group_manager` owns room state,
    `message_manager` handles chat actions, `database_manager` handles
    persistence/cache, `security_manager` handles authorization.
 5. New operations must have a docstring stating accepted fields, return
@@ -33,7 +33,10 @@ Existing private functions retain their names/signatures where changing them
 would create a risk. Gradual adoption is expected; this is **not** a completed
 whole-repository style rewrite.
 
-## Planned compatibility regression tests
+## Compatibility regression checklist
+
+See [tests](../../tests/test_server4.py) for current offline coverage.
+The following flows still need end-to-end verification.
 - Existing client connects and receives the same `join_protocol` packet.
 - Verify/register + `set_user` handshake keeps the same two-step sequence.
 - `ping` returns `pong`; timeout still follows heartbeat logic.

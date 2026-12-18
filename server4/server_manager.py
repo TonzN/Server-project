@@ -313,7 +313,7 @@ async def client_handler(websocket, path=None):
                 print(f"Disconnecting {username}")
 
             if time.time() - profile["heartbeat"] >= timeout:
-                print(f"Client: {profile["name"]} timout! Have not recieved a ping for too long!")
+                print(f"Client: {profile['name']} timed out waiting for a ping")
                 client_is_connected = False
                 await safe_client_disconnect(websocket, loop, username, token)  
         else:
@@ -329,33 +329,25 @@ async def run_server():
     """Starts the WebSocket server on a unique port."""
     port = PORT 
     server = await websockets.serve(client_handler, HOST, port, ping_interval=None, )
-    print(f"WebSocket Server running on wss://{HOST}:{port} ")
+    print(f"WebSocket Server running on ws://{HOST}:{port} ")
     
     await server.wait_closed()  # Keeps the server running
 
-async def main():
+async def main() -> None:
+    """Start serving only after the configured PostgreSQL pool is ready."""
     await server_pool.initialize()
-    db_connection = await test_db()
-    if not db_connection:
-        print("Could not connect to database, closing server")
-        return
-    print("Connected to database")
-    print("\n checking users table...\n")
-    print("Found example usertable:")
-    print(await db_get_user_profile("Toni"))
-    print("\n Checking messanges table...\n")
-    messages = await db_get_table("messages", limit=10, order_by="message_id", newest_first=True)
-    if messages:
-        print("Found example messages:")
-        for msg in messages:
-            print("-" * 50)
-            for key, value in msg.items():
-                print(f"{key:<15}: {value}")
+    pool = server_pool.get_pool("main_pool")
+    if pool is None:
+        raise SystemExit("Could not connect to PostgreSQL. Check SERVER4_DB_* settings.")
 
-        print("\nStarting server...")
-    else:
-        print("No messages found in the database. ")
-    
-    await run_server()
-        
-asyncio.run(main())
+    try:
+        await run_server()
+    finally:
+        await pool.close()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print('Server stopped')

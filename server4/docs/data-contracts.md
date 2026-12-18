@@ -65,10 +65,8 @@ database_user["permission_level"] = "admin"   # local mutation only
 
 Read a user with `await db_get_user_profile("alice")`. Update one column
 with `await db_add_user_data("alice", "permission_level", "basic")`.
-In Server 3's original `create_user`, the profile key is written as
-`securitymode` (no underscore), while SQL uses `security_mode`: **this is an
-inherited inconsistency**, not an approved schema change. `create_user` also
-omits an `await` on insertion; do not assume creation succeeds.
+Server 4 uses `security_mode` and awaits the insert in `create_user`.
+End-to-end registration still needs testing against an isolated database.
 
 ## 4. Active session: `_user_profiles` memory cache
 Key: `session_key` from the validated JWT, value:
@@ -111,7 +109,7 @@ if profile:
 write/remove the in-memory session; **they do not update PostgreSQL**.
 
 ## 5. Other server-side registries
-All live in `database_manager.py`:
+The first two registries belong to `database_manager.py`. The remaining four belong to `group_manager.py`.
 
 | Registry | Key | Value | How to read/change |
 | --- | --- | --- | --- |

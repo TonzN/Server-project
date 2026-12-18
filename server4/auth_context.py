@@ -22,7 +22,7 @@ class UserContext:
         return self.session["id"]
 
 def authenticated(*, database: bool = False, denied: Any = "invalid token"):
-    """Validate token and inject 'user' without altering (data, token) dispatch.
+    """Validate token and inject 'auth_user' without altering (data, token) dispatch.
 
     database=True also loads the persisted account once; requires async def.
     """
@@ -41,7 +41,7 @@ def authenticated(*, database: bool = False, denied: Any = "invalid token"):
                     account = await db_get_user_profile(session["name"])
                     if not account:
                         return denied
-                return await handler(data, token, *args, user=UserContext(token, session, account), **kwargs)
+                return await handler(data, token, *args, auth_user=UserContext(token, session, account), **kwargs)
             return async_handler
 
         @wraps(handler)
@@ -49,6 +49,6 @@ def authenticated(*, database: bool = False, denied: Any = "invalid token"):
             session = get_user_profile(token)
             if not session:
                 return denied
-            return handler(data, token, *args, user=UserContext(token, session), **kwargs)
+            return handler(data, token, *args, auth_user=UserContext(token, session), **kwargs)
         return sync_handler
     return decorate

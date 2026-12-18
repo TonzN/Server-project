@@ -7,3 +7,10 @@ server3/__pycache__/*.pyc
 server3/__pycache__/*.pyo
 server3/__pycache__/*.pyd
 
+
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example

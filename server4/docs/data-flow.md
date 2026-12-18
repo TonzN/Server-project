@@ -40,7 +40,8 @@ original tag.
 
 ## Read / write ownership
 - `db_pool_manager`: connection pool.
-- `database_manager`: PostgreSQL queries and in-memory registries.
+- `database_manager`: PostgreSQL queries, session profiles and online users.
+- `group_manager`: groups, DM rooms, pair lookups and invites.
 - `security_manager`: credential and permission checks.
 - `request_manager`: room membership and heartbeat actions.
 - `message_manager`: message delivery and chat history.

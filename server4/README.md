@@ -1,37 +1,65 @@
-# Server 4 — compatibility-first refactor
+# Server 4
 
-Server 4 is an incremental standardisation of `server3`. The primary constraint
-is **no client-facing protocol or data-flow changes without explicit approval**.
+Run commands from the repository root. Server 4 keeps the existing WebSocket
+protocol while the code is refactored incrementally.
 
-## Current status
-- Runtime implementation has been copied from the active Server 3 modules.
-- Session-profile construction and response-envelope construction now use
-  `data_contracts.py`, preserving all previous field names and values.
-- Configuration and data paths point to `server4/`.
-- Network requests still use the same `action`, `data`, `tag`, `token` keys,
-  the same config-driven routing and the same responses.
-- No claim of runtime compatibility verification: a runnable client was not
-  present in this branch and no live PostgreSQL integration tests were run.
-- Existing Server 3 implementation defects are intentionally **not** silently
-  fixed when that could change behaviour.
+## Start the one.com Ubuntu copy from Windows
 
-## Reading the documentation
-See [Data contracts](docs/data-contracts.md), [Data flow](docs/data-flow.md),
-[Development standard](docs/standards.md), and [Compatibility notes](docs/compatibility.md).
+Requires Python, OpenSSH, the existing SSH key at ~/.ssh/id_ed25519 and a
+verified host entry in known_hosts. The launcher enforces host verification.
 
-## Running
-From the repository root (with the original Python dependencies installed and
-a configured PostgreSQL database):
-
-```bash
-python server4/server_manager.py
+```powershell
+python run_server.py --check
+python run_server.py
 ```
 
-The database connection settings in `db_pool_manager.py` are still inherited
-from Server 3 and should be moved to environment variables before deployment.
-The inherited `users.json` is a legacy compatibility fixture, not the source
-of truth for authenticated users; PostgreSQL stores persistent user profiles.
+The check verifies SSH and Python imports only. The second command runs
+~/venv/bin/python in ~/Server-project-dev over SSH in the foreground.
+Wait for the WebSocket listening message. Keep the terminal open and use
+Ctrl+C to stop. A second start on an occupied port fails. Never kill an
+unknown listener to free the port.
 
-Existing root launcher scripts still target older versions and are not changed
-by this refactor. Do not deploy Server 4 as a drop-in production replacement
-until a known-good client has passed compatibility checks.
+The remote server4/ directory is a snapshot. The launcher does not copy
+files, pull Git changes or restart services. Update the snapshot explicitly
+after testing changes. Keep the stable ~/Server-project checkout on
+unified-main untouched. run_aws_server.py is the older interactive SSH shortcut.
+
+The development listener uses ws://127.0.0.1:8765 on Ubuntu. External TLS and
+routing are separate. Code directories are isolated. Database, Python environment
+and port can overlap with Server 3. Run one version at a time on the same port.
+Use a separate database for tests that create or modify accounts or messages.
+
+## Local setup and offline tests
+
+Use Python 3.10 or newer. In Windows PowerShell run
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+On Ubuntu use python3 to create the environment and .venv/bin/python for
+the remaining commands. Tests use unittest and mocks and require no SSH or DB.
+
+## Direct startup
+
+For a local server, provide a PostgreSQL database with the existing schema.
+Set SERVER4_DB_HOST, SERVER4_DB_PORT, SERVER4_DB_NAME, SERVER4_DB_USER and
+SERVER4_DB_PASSWORD in the process environment. SSH runs with the remote
+environment. No .env file is read. Legacy defaults remain in source and
+must be rotated before production. Never commit credentials.
+
+```powershell
+.\.venv\Scripts\python.exe server4/server_manager.py
+```
+
+Startup opens the configured database pool before listening. It does not
+validate tables or run migrations. users.json remains a legacy fixture.
+
+## Reference
+
+- [Development standards](docs/standards.md) and [compatibility](docs/compatibility.md)
+- [Data contracts](docs/data-contracts.md) and [request flow](docs/data-flow.md)
+- [Authentication](docs/authentication.md) and [room state](docs/room-refactor.md)
+- [Open work](../TODO.md) and [handoff](../AGENTSNOTES.md)

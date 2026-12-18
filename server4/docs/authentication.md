@@ -60,5 +60,5 @@ Removed unused prototype helpers `message_manage`,
 `db_to_json`. Functions registered as public actions, along with
 legacy JSON routines still referenced by active code, remain.
 
-**Verification:** static review only. Client and PostgreSQL integration
-tests have not been executed.
+Offline tests cover sync and async `auth_user` injection and denied ping.
+Full login with database-backed accounts remains unverified.
