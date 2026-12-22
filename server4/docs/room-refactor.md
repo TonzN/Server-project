@@ -17,8 +17,7 @@ uses `group_manager` for group lookups and automated DM assignments.
 `database_manager.py` focuses on online sessions and PostgreSQL.
 
 ## Fixed locally
-- `create_user` awaits insertion and checks its result. The field ordering
-  still reads the wrong key. See [compatibility](compatibility.md).
+- `create_user` persists `security_mode` and checks the awaited insert result.
 - `change_persmission_level`: actually persist allowed role updates to
   PostgreSQL rather than mutating a temporary row dictionary.
 - `set_client`: use the retrieved DB profile, not mere truthiness of

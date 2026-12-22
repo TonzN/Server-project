@@ -52,6 +52,29 @@ class SessionTests(unittest.TestCase):
 
 
 class AsyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_set_user_socket(self) -> None:
+        """Always use the connection receiving set_user, even for legacy clients."""
+        for data in ({}, {"socket": None}, {"socket": "placeholder"}):
+            with self.subTest(data=data):
+                socket = AsyncMock()
+                socket.recv.return_value = json.dumps(dict(action="set_user", tag="setup",
+                                                           data=data, token="token"))
+                with patch.object(server, "set_client", return_value=True) as handler:
+                    await server.client_recieve_handler(socket, asyncio.get_running_loop(), 1)
+                self.assertIs(handler.await_args.args[0]["socket"], socket)
+
+    async def test_failed_registration_keeps_counter(self) -> None:
+        """Do not advance the account counter when PostgreSQL refuses an insert."""
+        with patch.object(server.utils, "hash_password", return_value="dummy"), \
+             patch.object(server.utils, "validate_token", return_value=True), \
+             patch.object(server, "db_get_user_profile", return_value=None), \
+             patch.object(server, "db_add_user_profile", return_value=None) as insert, \
+             patch.object(server, "update_users_count") as increment:
+            result = await server.create_user({"username": "ada", "password": "fixture"}, "token")
+        self.assertIs(result, False)
+        increment.assert_not_called()
+        self.assertEqual(insert.await_args.args[0][-1], "normal")
+
     async def test_ping_through_dispatch(self) -> None:
         socket = AsyncMock()
         socket.recv.return_value = json.dumps(dict(v=1, action="ping", tag="abc",

@@ -123,6 +123,9 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
         if packet:
             function = packet.action
             msg = packet.data
+            if function == "set_user" and isinstance(msg, dict):
+                # Only the receiving connection can supply the session socket.
+                msg = {**msg, "socket": websocket}
             tag = packet.tag
             token = packet.token
         #   print(f"Successfully unpacked data \n function: {function} \n data: {msg}")
@@ -235,7 +238,7 @@ async def create_user(user_data, token): #userdata must be sent from the client 
             profile["id"] = utils.gen_user_id()
             profile["permission_level"] = "basic"
             profile["security_mode"] = "normal"
-            ordered_profile = json_to_arr_ordered(profile, ("username", "password", "id", "permission_level", "securitymode"))
+            ordered_profile = json_to_arr_ordered(profile, ("username", "password", "id", "permission_level", "security_mode"))
             insert_result = await db_add_user_profile(ordered_profile) # persist before returning success
             if not insert_result:
                 return False

@@ -24,7 +24,10 @@ sequenceDiagram
 ## Connection/login sequence
 `client_handler` issues a generated JWT in a response with tag
 `join_protocol`. The client invokes `veus` (or `create_user`) followed by
-`set_user`. `set_client` validates credentials, creates an in-memory session
+`set_user`. Both requests use `data` with `username` and `password` and the
+issued token in the request envelope. On `set_user` the dispatcher adds the
+receiving WebSocket to an internal copy of the data, overriding any legacy
+`socket` value. `set_client` validates credentials, creates an in-memory session
 profile keyed by JWT `session_key`, and later the main handler stores the
 WebSocket in `_online_users`. Ping updates the session `heartbeat`.
 On disconnect, the server cleans up rooms, profile, token and connection.

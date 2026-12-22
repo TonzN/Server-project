@@ -16,19 +16,11 @@ See [room ownership and persistence changes](room-refactor.md).
 
 [Integration tests](../../tests/test_integration.py) use a disposable
 PostgreSQL cluster and real loopback WebSockets. They cover profile CRUD,
-wrong passwords, login with a legacy socket placeholder, heartbeat, disconnect,
+registration, wrong passwords, login without a socket field, heartbeat, disconnect,
 DM and group delivery, storage, offline behavior and malformed packets.
 See [test commands](../README.md#full-suite). The fixture schema is minimal.
 
 ## Known issues
-
-Two tests are marked `expectedFailure`. They do not block startup. An unexpected
-success requires updating the tests. Fixes affecting clients require owner approval.
-
-- Registration reads `securitymode` from a profile containing `security_mode`.
-  The resulting NULL fails the fixture's NOT NULL constraint.
-- `set_client` reads `data.socket`. Login with a null placeholder succeeds,
-  but the session lacks the real socket. The online registry has the connection.
 
 - `get_id` is synchronous but registered for async dispatch.
 - `pull_chat_history` points to an absent `pull_group_chat_history`.

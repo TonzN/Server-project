@@ -1,0 +1,116 @@
+# Utvikling og egen testing av Server 4
+
+Åpne PowerShell i prosjektmappen på Windows. På denne PC-en kan du bruke
+
+```powershell
+cd "$HOME\OneDrive\Dokumenter\ChatGPT\Super-server"
+git status -sb
+```
+
+Sjekk at første linje viser `dev-build`. Hvis du ser en annen gren eller ukjente
+endringer, sjekk `git diff` før du fortsetter.
+
+## Hvilken kommando trenger jeg?
+
+| Jeg vil | Kjør i PowerShell | Hva skjer på Ubuntu? |
+| --- | --- | --- |
+| Teste en liten endring raskt | `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` | Ingenting. Testene som krever Ubuntu hoppes over. |
+| Teste alt, inkludert database og innlogging | `python run_server.py --test` | Tester en midlertidig kopi. Den installerte serveren kan kjøre samtidig. |
+| Sjekke SSH og installerte Python-moduler | `python run_server.py --check` | Leser installert kode. Sjekker verken nye lokale endringer, database eller om serveren kjører. |
+| Prøve de siste endringene med egen klient | `python run_server.py` | Tester, installerer og starter Server 4 i terminalen. Stopp forrige instans først. |
+| Dele commiter på GitHub | `git push origin dev-build` | Ingenting. GitHub kjører testene på sin egen maskin. |
+
+**Vanlig arbeidsflyt** er å lagre endringene i editoren og kjøre
+`python run_server.py --test`. Hvis du vil prøve dem med egen klient,
+kjør `python run_server.py` etterpå. Du kan også gå direkte til oppstart.
+Den kjører hele testpakken uansett.
+
+## 1. Endre og teste lokalt
+
+Rediger filene i `server4\` på PC-en. Hvis du for eksempel endrer ping,
+kan du kjøre bare testen for den funksjonen med
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -k test_ping_through_dispatch -v
+```
+
+Hvis Python-filen i `.venv` mangler, følg [lokalt oppsett](server4/README.md#local-setup-and-offline-tests).
+Legg raske tester i `tests/test_server4.py`. Tester som trenger en ekte database
+eller WebSocket hører hjemme i `tests/test_integration.py`. Bruk syntetiske data.
+
+## 2. Teste mot en tom database
+
+```powershell
+python run_server.py --test
+```
+
+Skriptet sender de lagrede Python-filene fra `server4/` og `tests/`, samt
+`server4/config.json` og oppstartshjelperne, til en midlertidig mappe over SSH.
+Det inkluderer nye og endrede Python-filer selv om de ikke er med i Git.
+Ulagrede endringer i editoren blir ikke med. Lokale `users.json`, `.env` og
+`.venv` blir ikke overført. Nye avhengigheter installeres ikke automatisk.
+
+Testene starter en egen PostgreSQL-instans og kobler testklienter til en
+midlertidig WebSocket-server på en ledig lokal port på Ubuntu. De prøver
+blant annet registrering, feil passord, innlogging, ping, direktemeldinger,
+gruppechat og lagring. Testkontoene og databasen fjernes etter kjøringen.
+Testene bruker et forenklet databaseskjema. De sjekker ikke den faktiske
+databasen eller klientappen din.
+
+- `OK` betyr at testene besto. Se også etter `skipped`, som er normalt ved lokal kjøring på Windows.
+- `FAIL` betyr at resultatet avvek fra forventningen. `ERROR` betyr at testen stoppet med en feil.
+- Ved feil, finn testnavnet og siste linje i feilmeldingen, rett koden lokalt og kjør samme kommando igjen.
+
+## 3. Starte og prøve med egen klient
+
+**Vanlig oppstart bruker den konfigurerte databasen på Ubuntu.** Den kan være
+delt med Server 3. Bruk `--test` når du vil at testdata skal forsvinne automatisk.
+
+1. Stopp en eventuell tidligere Server 4 med Ctrl+C i terminalen der den kjører.
+2. Kjør `python run_server.py`. Vent på `WebSocket Server running on ws://127.0.0.1:8765`.
+3. La vinduet stå åpent. Bruk klienten din for å prøve funksjonen.
+4. Når du endrer koden igjen, lagre, stopp med Ctrl+C og start på nytt. Det er ingen løpende synkronisering.
+
+Adressen 127.0.0.1 i serverloggen viser til Ubuntu. For å bruke en lokal
+klient som støtter en valgfri WebSocket-adresse, åpne et annet PowerShell-vindu
+og opprett en SSH-tunnel mens serveren kjører.
+
+```powershell
+ssh -N -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -i "$HOME\.ssh\id_ed25519" -L 127.0.0.1:18765:127.0.0.1:8765 administrator@85.190.97.54
+```
+
+La tunnelen stå åpen og bruk `ws://127.0.0.1:18765` i klienten på PC-en.
+Stopp tunnelen med Ctrl+C i det andre vinduet. For en egen klientimplementasjon,
+se [innloggingsrekkefølge](server4/docs/data-flow.md#connectionlogin-sequence).
+
+### Hva erstattes ved oppstart?
+
+Når testene består og porten er ledig, erstattes `~/Server-project-dev/server4`
+på Ubuntu med den testede koden. Serveren beholder sin egen `users.json` og
+`user_count` fra konfigurasjonen. Andre endringer du gjør direkte i den
+mappen kan gå tapt. Forrige mappe ligger i `server4.previous` frem til neste
+installasjon. Dette er ingen sikkerhetskopi av PostgreSQL.
+
+Hvis testene feiler eller porten er opptatt, stoppes installasjonen. Sjekk om
+Server 3 eller Server 4 allerede bruker porten. Hvis oppstart feiler **etter**
+installasjonen, ligger den nye koden fortsatt på Ubuntu. Kjør `--check` for å
+sjekke SSH og importene, og les oppstartsfeilen for detaljer om databasen.
+
+## 4. Lagre en versjon på GitHub
+
+Eksempel etter en endring i ping og tilhørende test. Bytt filnavn og tekst
+til det du faktisk har endret.
+
+```powershell
+git status -sb
+git diff
+git add server4/request_manager.py tests/test_server4.py
+git diff --cached
+git commit -m "Oppdater ping og tilhørende test"
+git push origin dev-build
+```
+
+Sjekk [GitHub Actions](https://github.com/TonzN/Server-project/actions/workflows/server4.yml).
+Her blir bare filene som er pushet testet. Hvis testene består på Ubuntu og
+feiler på GitHub, sjekk først om du glemte å ta med nye filer i commiten.
+En push starter aldri serveren på one.com. En serverstart pusher aldri til GitHub.

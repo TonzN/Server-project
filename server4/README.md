@@ -1,5 +1,7 @@
 # Server 4
 
+[Norsk guide for utvikling, testing og synkronisering](../ARBEIDSFLYT.md)
+
 Run commands from the repository root. Server 4 keeps the existing WebSocket
 protocol while the code is refactored incrementally.
 
@@ -60,8 +62,7 @@ clients connect over loopback on a random port. Tests redirect legacy file
 writes and remove the cluster afterwards. They do not validate the deployed
 schema or use the installed application's database. GitHub Actions runs the
 suite on pushes and pull requests targeting dev-build without SSH or deployment.
-Two [known failures](docs/compatibility.md#known-issues) are tracked as
-expected failures and do not block startup.
+Registration and login are required checks. A failure blocks installation.
 
 ## Direct startup
 

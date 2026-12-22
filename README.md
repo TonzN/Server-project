@@ -1,5 +1,7 @@
 # Super-server
 
+[**Norsk guide for utvikling, testing og synkronisering**](ARBEIDSFLYT.md)
+
 Development on `dev-build` targets **[Server 4](server4/README.md)**, a Python
 WebSocket server for accounts, direct messages and group chat backed by PostgreSQL.
 Server 3 remains the stable reference.

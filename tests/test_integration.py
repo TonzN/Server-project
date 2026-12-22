@@ -104,15 +104,15 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await db.db_add_user_profile([name, server.utils.hash_password("fixture-only"),
                                       name, "basic", "normal"])
         client = await self.connect()
-        data = {"username": name, "password": "fixture-only", "socket": None}
+        data = {"username": name, "password": "fixture-only"}
         self.assertEqual(await self.call(client, "veus", data), "1")
         self.assertEqual(await self.call(client, "set_user", data), "True")
         return client
 
-    @unittest.expectedFailure  # securitymode is still read instead of security_mode
     async def test_registration(self) -> None:
         """Check that the default security mode is persisted."""
-        await self.register("ada")
+        client = await self.register("ada")
+        self.assertEqual(await self.call(client, "ping", "ping"), "pong")
         self.assertEqual((await db.db_get_user_profile("ada"))["security_mode"], "normal")
 
     async def test_invalid_packet(self) -> None:
@@ -142,7 +142,6 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(db.get_user("ada"))
         data["password"] = "fixture-only"
         self.assertEqual(await self.call(client, "veus", data), "1")
-        data["socket"] = None
         self.assertEqual(await self.call(client, "set_user", data), "True")
         self.assertEqual(await self.call(client, "ping", "ping"), "pong")
         await client[0].close()
@@ -153,7 +152,6 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(db.get_user("ada"))
         self.assertFalse(server.utils.get_user_profile(client[1]))
 
-    @unittest.expectedFailure  # set_client still expects a client-provided socket
     async def test_server_supplies_socket(self) -> None:
         """The session should hold the actual server-side WebSocket."""
         client = await self.existing_user("ada")

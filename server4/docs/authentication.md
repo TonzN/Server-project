@@ -61,4 +61,4 @@ Removed unused prototype helpers `message_manage`,
 legacy JSON routines still referenced by active code, remain.
 
 Offline tests cover sync and async `auth_user` injection and denied ping.
-Full login with database-backed accounts remains unverified.
+Integration tests verify login with accounts in a disposable PostgreSQL cluster.

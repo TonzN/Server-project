@@ -19,8 +19,9 @@ incremental changes and prior approval for architecture decisions.
   the configured pool. Importing server_manager no longer starts a listener.
 - `python run_server.py --test` runs local code on Ubuntu using a temporary
   PostgreSQL cluster and loopback clients. GitHub Actions runs the same suite.
-  See [known failures](server4/docs/compatibility.md) before editing login.
+  See [Norwegian workflow guide](ARBEIDSFLYT.md) for manual checks.
 - `python run_server.py` tests, replaces ~/Server-project-dev/server4 and
   launches via SSH. Preserve remote users.json and user_count. The running
   app can share DB and port 8765 with Server 3. Leave ~/Server-project intact.
-- Next review login and registration with owner, then get_id and group history.
+- Registration persists security_mode. set_user uses the receiving WebSocket.
+  Both are required integration tests. Next review get_id and group history.
