@@ -1,3 +1,4 @@
+import os
 import asyncpg as pg
 
 class PoolManager:
@@ -40,7 +41,7 @@ async def setup_db_connectionpool():
             port=5432,
             database="database",
             user="toni",
-            password="1234"
+            password=os.environ["SERVER3_DB_PASSWORD"],
         )
         return pool
         
@@ -83,7 +84,7 @@ async def test_db():
             port=5432,
             database="database",
             user="toni",
-            password="1234"
+            password=os.environ["SERVER3_DB_PASSWORD"],
         )
     except Exception as e:
         print(f"test_db->Error connecting to database: {e}")

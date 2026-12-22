@@ -1,3 +1,4 @@
+import logging
 import asyncio
 
 from websockets.exceptions import ConnectionClosed
@@ -10,6 +11,8 @@ from database_manager import (db_add_message, db_find_user_profile, db_get_all_m
                               get_user)
 import group_manager as gm
 from group_manager import get_group
+
+logger = logging.getLogger(__name__)
 
 
 #----------------requests-----------------
@@ -35,7 +38,7 @@ async def message_user(data, token, *, auth_user: UserContext):
             
             if recieving_user:
                 room = gm.automated_room_asignment(profile, sending_username, recieving_username, "dm", room_id)
-                print("Message sent in room with: ", room)
+                logger.debug("event=dm_room_resolved")
                 recieving_client_socket = None
                 if isinstance(room, list):  
                     for user in room:
@@ -57,7 +60,7 @@ async def message_user(data, token, *, auth_user: UserContext):
             try:
                await logg_message(profile, recieving_username, msg)
             except Exception as e:
-                print(f"message_user->could not log message {e}")
+                logger.warning("event=message_user_failed error=%s", type(e).__name__)
                 return "message_user->Did not log message"
 
             return f"Sent message to {recieving_username}"
@@ -65,11 +68,11 @@ async def message_user(data, token, *, auth_user: UserContext):
             return "message_user->invalid token"
     
     except asyncio.TimeoutError:
-        print("Socket timout, could not send or recieve in time")
+        logger.warning("event=dm_timeout")
         return "message_user->Did not send message"
     
     except Exception as e:
-        print(f"message_user->could not recieve or send back to client or error with provided data {e}")
+        logger.warning("event=message_user_failed error=%s", type(e).__name__)
         return "message_user->Did not send message"
     
 #legacy code
@@ -105,11 +108,11 @@ async def message_group(data, token, *, auth_user: UserContext):
             return "message_group->invalid token"
     
     except asyncio.TimeoutError:
-        print("message_group->Socket timout, could not send or recieve in time")
+        logger.warning("event=group_timeout")
         return "message_group->Did not send message"
     
     except Exception as e:
-        print(f"message_group->could not recieve or send back to group or error with provided data {e}")
+        logger.warning("event=message_group_failed error=%s", type(e).__name__)
         return "message_group->Did not send message"
     
 #---------------------mix----------------------------

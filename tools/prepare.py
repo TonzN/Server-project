@@ -23,7 +23,8 @@ def install(stage: Path, target: Path) -> None:
 
     config["user_count"] = current["user_count"]
     (source / "config.json").write_text(json.dumps(config, indent=4))
-    shutil.copy2(target / "users.json", source / "users.json")
+    if (target / "users.json").is_file():
+        shutil.copy2(target / "users.json", source / "users.json")
     backup = target.with_name("server4.previous")
     if backup.exists():
         backup.rename(stage / "expired")

@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import logging
 import time
 from typing import Any
 from websockets.exceptions import ConnectionClosed
@@ -10,10 +11,9 @@ import datapacket_manager as dp
 import server_utils as utils
 from data_contracts import DatabaseUser, build_session_profile, build_response, user_insert_values
 from database_manager import (add_profile, add_user, db_add_user_profile, db_get_user_profile,
-                              get_session_socket, get_user, remove_connection_profiles, remove_user, server_pool,
-                              update_users_json_file)
+                              get_session_socket, get_user, remove_connection_profiles, remove_user, server_pool)
 from group_manager import add_room_invite, disconnect_member
-from loads import config
+from loads import config, runtime_settings
 from message_manager import (message_group, message_user, pull_all_chat_history,
                              pull_group_chat_history, pull_user_chat_history_to_user)
 from request_manager import (join_group_chat, join_room, kill_server, leave_group_chat,
@@ -21,9 +21,10 @@ from request_manager import (join_group_chat, join_room, kill_server, leave_grou
 from security_manager import change_persmission_level, get_permission_level, verify_user
 from server_utils import get_id, get_user_profile
 
+logger = logging.getLogger(__name__)
+
 HOST = config["HOST"]
 PORT = config["PORT"]
-print_incoming_requests = False
 client_capacity = config["user_capacity"] #to not connect more users than you can handle
 func_keys = config["function_keys"]
 async_function_keys = config["async_function_keys"]
@@ -75,11 +76,10 @@ async def set_client(userdata: dict, token: str) -> bool:
 
 
 async def safe_client_disconnect(client_socket, loop, username, token):
-    """Release in-memory state before fallible legacy I/O, even for expired tokens."""
+    """Release in-memory state before closing the socket, even for expired tokens."""
     try:
         clear_connection(client_socket, username)
         utils.invalidate_token(token)
-        update_users_json_file()
     finally:
         await client_socket.close()
 
@@ -126,11 +126,12 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
             if function == "set_user" and isinstance(msg, dict):
                 # Only the receiving connection can supply the session socket.
                 msg = {**msg, "socket": websocket}
+            elif function == "kill_server":
+                msg = websocket
             tag = packet.tag
             token = packet.token
-        #   print(f"Successfully unpacked data \n function: {function} \n data: {msg}")
         else:
-            print("client_recieve_handler->Error unpacking data, invalid packet format")
+            logger.debug("event=packet_invalid")
             response = build_response("Invalid packet format", "error")
             await websocket.send(response.encode()) 
             return False
@@ -138,13 +139,11 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
         """Server responses must be a dictionary: {"data": [content, tag]}"""
         if function in func_keys:  #checks if action requested exist as something the client can call for
             try:
-                if function != "ping" and function != "show_online_users" and print_incoming_requests:
-                    print(f"Function: {function} \n Tag: {tag}")
-                    print(f"function_keys: {function in func_keys} \n async_function_keys: {function in async_function_keys} \n message_function_keys: {function in message_function_keys}\n")
+                logger.debug("event=dispatch action=%s", function)
                 response = await dispatch_action(function, msg, token)
 
             except Exception as e: #sends back error message, this error means something wrong happened while running given function
-                print(f"CRH->Function is not a valid server request: {e}\n Error at: {function}")
+                logger.warning("event=client_recieve_handler_failed error=%s", type(e).__name__)
                 response = build_response("Attempted running function and failed.\n Check if the input passed is right", tag)
                 await websocket.send(response.encode())
                 return False
@@ -156,7 +155,6 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
         if response:
             msg = response
             response = build_response(response, tag)
-            #print(f"Response: {response}")
             await websocket.send(response.encode())
             #for login sequence
             if function == "veus" or function == "set_user" or function == "create_user":
@@ -165,15 +163,14 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
             return function #returns function name back incase its needed
         
     except ConnectionClosed:
-        print("crh->websocket.excpection lost connection")
+        logger.debug("event=connection_closed")
         return "Client closed"
 
     except asyncio.TimeoutError:
-        #print("Socket timout, could not send or recieve in time")
         return "lost client"
     
     except Exception as e:
-        print(f"crh->could not recieve or send back to client {e}")
+        logger.warning("event=client_recieve_handler_failed error=%s", type(e).__name__)
         return "Lost client"
 
 async def send_to_user(websocket, loop, message, tag, timeout):
@@ -184,11 +181,11 @@ async def send_to_user(websocket, loop, message, tag, timeout):
         return True
 
     except asyncio.TimeoutError:
-        print("Socket timout, could not send or recieve in time")
+        logger.warning("event=send_timeout")
         return "Lost client"
     
     except Exception as e:
-        print(f"could not recieve or send back to client {e}")
+        logger.warning("event=send_to_user_failed error=%s", type(e).__name__)
         return "Lost client"
     
 async def login(websocket, loop):
@@ -208,11 +205,11 @@ async def login(websocket, loop):
                     return False
                 
                 elif setup[0] == "set_user":
-                    print("Login succesfull")
+                    logger.info("event=login_accepted")
                     return True 
             except Exception as e:
-                print("login->Error: did not set client")
-        print("USER NOT VERIFIED\n")
+                logger.warning("event=login_failed error=%s", type(e).__name__)
+        logger.info("event=login_denied")
 
     return False
 
@@ -238,10 +235,10 @@ async def create_user(user_data, token): #userdata must be sent from the client 
             update_users_count() #this updates user count to make sure next generated id is unique
             return 1
         else:
-            print("User already exists")
+            logger.info("event=registration_duplicate")
             return False
     else:
-        print("invalid token")
+        logger.info("event=registration_denied")
         return False
 
 async def client_handler(websocket, path=None):
@@ -257,7 +254,7 @@ async def client_handler(websocket, path=None):
     Whenever you disconnect the client for whatever reason use safe client disconnect and await it since its async.
     Login sequence HAS to go thru to make sure only registered users enters the main loop.
     """
-    print(f"New WebSocket connection from {websocket.remote_address}, path: {path}")
+    logger.debug("event=connection_opened")
     loop = asyncio.get_running_loop()
     token = utils.generate_token()
     username = None
@@ -296,7 +293,7 @@ async def client_handler(websocket, path=None):
 async def run_server() -> None:
     """Close the listener and finish connection handlers before releasing the pool."""
     async with websockets.serve(client_handler, HOST, PORT, ping_interval=None) as server:
-        print(f"WebSocket Server running on ws://{HOST}:{PORT}")
+        logger.info("event=server_ready WebSocket Server running on ws://%s:%s", HOST, PORT)
         await server.wait_closed()
 
 
@@ -314,7 +311,12 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("websockets").setLevel(logging.WARNING)
     try:
+        runtime_settings()
         asyncio.run(main())
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        raise SystemExit(f"Startup failed ({type(error).__name__}). Check runtime settings and listener.") from None
     except KeyboardInterrupt:
-        print('Server stopped')
+        logger.info("event=server_stopped")

@@ -54,7 +54,7 @@ Testene starter en egen PostgreSQL-instans og kobler testklienter til en
 midlertidig WebSocket-server på en ledig lokal port på Ubuntu. De prøver
 blant annet registrering, feil passord, innlogging, ping, direktemeldinger,
 gruppechat og lagring. Testkontoene og databasen fjernes etter kjøringen.
-Testene bruker et forenklet databaseskjema. De sjekker ikke den faktiske
+Testene bruker tabellene i [server4_schema.sql](tools/server4_schema.sql). De sjekker ikke den faktiske
 databasen eller klientappen din.
 
 ### Slik leser du rapporten
@@ -74,8 +74,11 @@ For rå testutskrift kan du fortsatt kjøre
 
 ## 3. Starte og prøve med egen klient
 
-**Vanlig oppstart bruker den konfigurerte databasen på Ubuntu.** Den kan være
-delt med Server 3. Bruk `--test` når du vil at testdata skal forsvinne automatisk.
+**Neste ordinære oppstart bruker den separate databasen `server4_dev`.**
+Gamle testkontoer og meldinger er ikke kopiert. Registrer en ny testkonto.
+Ny JWT-nøkkel betyr ny innlogging. Bruk `--test` for midlertidige data.
+
+Se [Infisical og tilgang](server4/docs/drift.md) for nøkkeloppsett og adminrettigheter.
 
 1. Stopp en eventuell tidligere Server 4 med Ctrl+C i terminalen der den kjører.
 2. Kjør `python run_server.py`. Vent på `WebSocket Server running on ws://127.0.0.1:8765`.
@@ -114,7 +117,7 @@ vanlige utloggingsrutinen aldri ble kjørt.
 ### Hva erstattes ved oppstart?
 
 Når testene består og porten er ledig, erstattes `~/Server-project-dev/server4`
-på Ubuntu med den testede koden. Serveren beholder sin egen `users.json` og
+på Ubuntu med den testede koden. Serveren beholder eventuell gammel `users.json` og
 `user_count` fra konfigurasjonen. Andre endringer du gjør direkte i den
 mappen kan gå tapt. Forrige mappe ligger i `server4.previous` frem til neste
 installasjon. Dette er ingen sikkerhetskopi av PostgreSQL.

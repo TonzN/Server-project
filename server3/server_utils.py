@@ -1,8 +1,9 @@
+import os
 from loads import *
 import random
 from database_manager import *
 
-secret_key = "ving78"
+secret_key = os.environ["SERVER3_JWT_SECRET"]
 server_rsa_key = None
 private_key = None
 super_duper_secret_key = secret_key

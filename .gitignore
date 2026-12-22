@@ -14,3 +14,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
+server4/users.json
+**/runtime.json
+**/infisical.json
+*.pem
+*.key

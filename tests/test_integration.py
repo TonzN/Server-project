@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 import io
 import json
 import os
+import secrets
 from pathlib import Path
 import subprocess
 import sys
@@ -49,17 +50,13 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.pool = await asyncpg.create_pool(host=str(self.root), port=5432, user="tester",
                                              database="postgres", min_size=1, max_size=4)
         self.addAsyncCleanup(self.pool.close)
-        await self.pool.execute("""
-            DROP TABLE IF EXISTS users, messages;
-            CREATE TABLE users (username text PRIMARY KEY, password text NOT NULL, id text UNIQUE,
-                                permission_level text, security_mode text NOT NULL);
-            CREATE TABLE messages (message_id serial PRIMARY KEY, sender text, receiver text,
-                                   message text, timestamp timestamptz DEFAULT now());
-        """)
-        patches = [patch.dict(db.server_pool._pools, {"main_pool": self.pool}),
+        schema = Path(__file__).resolve().parents[1] / "tools/server4_schema.sql"
+        await self.pool.execute("DROP TABLE IF EXISTS public.users, public.messages")
+        await self.pool.execute(schema.read_text(encoding="utf-8"))
+        patches = [patch.object(server.utils, "runtime_settings",
+                                return_value={"SERVER4_JWT_SECRET": secrets.token_urlsafe(48)}),
+                   patch.dict(db.server_pool._pools, {"main_pool": self.pool}),
                    patch.object(requests, "config_path", self.root / "config.json"),
-                   patch.object(db, "users_path", self.root / "users.json"),
-                   patch.object(db, "users_file", {}),
                    patch.dict(server.config, user_count=1),
                    patch.dict(groups._groups, {"global": groups.GroupChat("global")}, clear=True)]
         for registry in (db._user_profiles, db._online_users, groups._rooms,
@@ -176,6 +173,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dm, [{"user": "ada", "message": "b", "signal": "chat"}, "chat"])
         history = await db.db_get_messages_from_user_to("bob", "ada")
         self.assertEqual([r["message"] for r in history], ["b"])
+        self.assertIs(history[0]["encrypted"], False)
+        self.assertEqual(history[0]["version"], 1)
+        self.assertIsNone(history[0]["timestamp"].tzinfo)
         dm_history = ast.literal_eval(await self.call(ada, "pull_user_chat_history_to_user", ["bob"]))
         self.assertEqual(dm_history["user"], "bob")
         self.assertEqual([r["message"] for r in dm_history["message"]], ["b"])
@@ -301,4 +301,62 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call(other, "set_user", credentials), "False")
         await other[0].close()
         self.assertIn("ada", groups.get_group("global").users)
+        self.assertEqual(await self.call(ada, "ping", "ping"), "pong")
+
+    async def test_role_permissions(self) -> None:
+        """Verify denied self-promotion and permitted role changes against PostgreSQL."""
+        ada = await self.existing_user("ada")
+        bob = await self.existing_user("bob")
+        change = "change_permission_level"
+        self.assertEqual(await self.call(ada, change, ["ada", "admin"]),
+                         "Not high enough access level to do this")
+        self.assertEqual(await self.call(ada, "get_permission_level", []), "basic")
+        await db.db_add_user_data("bob", "permission_level", "admin")
+        self.assertEqual(await self.call(bob, change, ["ada", "admin"]), "Success")
+        self.assertEqual(await self.call(ada, "get_permission_level", []), "admin")
+        self.assertEqual(await self.call(bob, change, ["ada", "basic"]), "Success")
+        self.assertEqual(await self.call(ada, "get_permission_level", []), "basic")
+
+    async def test_parallel_clients(self) -> None:
+        """Run concurrent loopback requests and verify each identity and cleanup."""
+        names = [f"client{i}" for i in range(4)]
+        password_hash = server.utils.hash_password("fixture-only")
+        for name in names:
+            await db.db_add_user_profile([name, password_hash, name, "basic", "normal"])
+        clients = await asyncio.gather(*(self.sign_in(name) for name in names))
+        for _ in range(5):
+            ids = await asyncio.gather(*(self.call(client, "get_id", []) for client in clients))
+            self.assertEqual(ids, ["#" + name for name in names])
+        await asyncio.gather(*(client[0].close() for client in clients))
+        self.listener.close()
+        await asyncio.wait_for(self.listener.wait_closed(), 5)
+        self.assertFalse(db.get_all_online_users())
+        self.assertFalse(db._user_profiles)
+
+    async def test_admin_shutdown(self) -> None:
+        """Check ownership, database authorization, graceful shutdown and cleanup."""
+        ada = await self.existing_user("ada")
+        bob = await self.existing_user("bob")
+        await self.call(ada, "join_group_chat", ["global"])
+        self.assertEqual(await self.call(ada, "kill_server", ["admin"]),
+                         "kill_server->Not high enough access level")
+        await db.db_add_user_data("ada", "permission_level", "admin")
+        self.assertEqual(await self.call((bob[0], ada[1]), "kill_server", []),
+                         "kill_server->Unverfied token")
+        self.assertEqual(await self.call(bob, "ping", []), "pong")
+        with self.assertLogs("request_manager", level="WARNING"):
+            self.assertEqual(await self.call(ada, "kill_server", []), "Server shutting down")
+        await asyncio.wait_for(self.listener.wait_closed(), 5)
+        self.assertFalse(db.get_all_online_users())
+        self.assertFalse(groups.get_group("global").users)
+        self.assertFalse(db._user_profiles)
+
+    async def test_revoked_shutdown(self) -> None:
+        """Recheck the role on every shutdown request."""
+        await db.db_add_user_profile(["ada", server.utils.hash_password("fixture-only"),
+                                      "01", "admin", "normal"])
+        ada = await self.sign_in("ada")
+        await db.db_add_user_data("ada", "permission_level", "basic")
+        self.assertEqual(await self.call(ada, "kill_server", []),
+                         "kill_server->Not high enough access level")
         self.assertEqual(await self.call(ada, "ping", "ping"), "pong")

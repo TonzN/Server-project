@@ -35,6 +35,7 @@ try: #attempt fetching users
         users_file = json.load(file)
         print("JSON file loaded successfully!")
 except FileNotFoundError:
+    users_file = {}
     print(f"Error: The file '{users_path}' does not exist.")
 except json.JSONDecodeError:
     print(f"Error: The file '{users_path}' contains invalid JSON.")

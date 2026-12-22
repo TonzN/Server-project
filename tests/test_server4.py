@@ -1,6 +1,7 @@
 """Offline checks for Server 4. Run unittest discovery from the repository root."""
 import asyncio
 import inspect
+import secrets
 import json
 import sys
 import unittest
@@ -127,7 +128,8 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(callable(handler))
                 self.assertEqual(inspect.iscoroutinefunction(handler), action in declared)
 
-    async def test_token_errors(self) -> None:
+    @patch.object(server.utils, "runtime_settings", return_value={"SERVER4_JWT_SECRET": secrets.token_urlsafe(48)})
+    async def test_token_errors(self, settings: Mock) -> None:
         """Keep the token gates and handler-specific denials for invalid identities."""
         self.assertEqual(await server.dispatch_action("get_id", [], None),
                          "WARNING: Missing token, please login again")
@@ -163,12 +165,14 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
              patch.dict(db._online_users, {"bob": receiver}), \
              patch("auth_context.get_user_profile", return_value=session), \
              patch.object(messages, "db_add_message") as insert:
-            result = await messages.message_user(["bob", "hello"], "token")
+            with self.assertLogs("message_manager", level="WARNING") as logs:
+                result = await messages.message_user(["bob", "hello"], "token")
+            self.assertIn("event=dm_timeout", logs.output[0])
         self.assertEqual(result, "message_user->Did not send message")
         insert.assert_not_awaited()
 
-    async def test_cleanup_before_file_failure(self) -> None:
-        """A failed legacy write cannot strand a session, group, invite or empty DM."""
+    async def test_cleanup_before_close_failure(self) -> None:
+        """A failed socket close cannot strand a session, group, invite or empty DM."""
         socket = AsyncMock()
         profile = build_session_profile({"username": "ada", "id": "01"}, socket, 0)
         group = groups.GroupChat("global")
@@ -178,8 +182,8 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
              patch.dict(groups._groups, {"global": group}), \
              patch.dict(groups._room_invites, {"ada": {}}), \
              patch.dict(groups._rooms, clear=True), patch.dict(groups._user_room2, clear=True), \
-             patch.object(server.utils, "invalidate_token"), \
-             patch.object(server, "update_users_json_file", side_effect=OSError):
+             patch.object(server.utils, "invalidate_token"):
+            socket.close.side_effect = OSError
             groups.create_2user_room("ada", "bob")
             with self.assertRaises(OSError):
                 await server.safe_client_disconnect(socket, None, "ada", "expired")
@@ -190,3 +194,16 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(db.get_user("ada"))
             self.assertFalse(db.get_profile("key"))
             socket.close.assert_awaited_once()
+
+    async def test_private_logs(self) -> None:
+        """Verify the error class is retained without transferring user-controlled values."""
+        socket = AsyncMock()
+        socket.recv.return_value = json.dumps(dict(action="ping", tag="fixture-tag",
+                                                   data="fixture-message", token="fixture-token"))
+        with patch.object(server, "ping", side_effect=ValueError("fixture-password")), \
+             self.assertLogs("server_manager", level="DEBUG") as logs:
+            await server.client_recieve_handler(socket, None, 1)
+        output = "\n".join(logs.output)
+        self.assertIn("error=ValueError", output)
+        self.assertNotIn("fixture-", output)
+        socket.send.assert_awaited_once()

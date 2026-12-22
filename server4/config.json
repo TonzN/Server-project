@@ -28,6 +28,7 @@
         "leave_group_chat": "leave_group_chat"
     },
     "async_function_keys": {
+        "kill_server": "kill_server",
         "veus": "verify_user",
         "set_user": "set_client",
         "create_user": "create_user",

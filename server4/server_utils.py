@@ -1,3 +1,4 @@
+import logging
 import datetime
 import random
 import uuid
@@ -6,17 +7,14 @@ from argon2 import PasswordHasher
 import jwt
 
 from database_manager import get_profile
-from loads import config
+from loads import config, runtime_settings
 
-secret_key = "ving78"
-server_rsa_key = None
-private_key = None
-super_duper_secret_key = secret_key
+logger = logging.getLogger(__name__)
 
 ph = PasswordHasher()
 
 blacklisted_tokens = {}
-client_keys = { }
+
 
 def hash_password(password):
     """Hashes a password using Argon2."""
@@ -60,7 +58,7 @@ def generate_token():
     "exp": datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)  # Token expires in 1 hour
     }
     # Encode the token
-    token = jwt.encode(payload, super_duper_secret_key, algorithm='HS256')
+    token = jwt.encode(payload, runtime_settings()["SERVER4_JWT_SECRET"], algorithm='HS256')
     return token
 
 def get_random_room_id():
@@ -77,13 +75,13 @@ def validate_token(token):
        \nReturns the payload if valid, otherwise returns None."""
     try:
         if token not in blacklisted_tokens:
-            payload = jwt.decode(token, super_duper_secret_key, algorithms=["HS256"])
+            payload = jwt.decode(token, runtime_settings()["SERVER4_JWT_SECRET"], algorithms=["HS256"])
             return payload  # If successful, return the token payload
     except jwt.ExpiredSignatureError:
-        print("Token expired.")
+        logger.debug("event=validate_token_rejected")
         return None
     except jwt.InvalidTokenError:
-        print("Invalid token.")
+        logger.debug("event=validate_token_rejected")
         return None
 
 def get_user_profile(token):
@@ -100,8 +98,8 @@ def get_user_profile(token):
             else:
                 return False
         else:
-            print("INVALID TOKEN")
+            logger.debug("event=get_user_profile_rejected")
             return False
     except Exception as e:
-        print(f"Error: get_user_profile: {e}")
+        logger.warning("event=get_user_profile_failed error=%s", type(e).__name__)
         return False

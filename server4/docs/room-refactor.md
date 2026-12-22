@@ -43,16 +43,7 @@ a group-to-DM switch and shutdown of a listener with a connected client.
 - `set_client`: use the retrieved DB profile, not mere truthiness of
   legacy `users.json`, to guard session creation.
 - Avoid printing raw tokens in normal diagnostics.
-- Database connection arguments can be overridden with
-  `SERVER4_DB_HOST`, `SERVER4_DB_PORT`, `SERVER4_DB_NAME`,
-  `SERVER4_DB_USER`, `SERVER4_DB_PASSWORD`. Old development defaults are
-  retained only to avoid an unexpected connection change.
-
-## Security limitations (still outstanding)
-- Legacy hard-coded JWT signing secret and fallback DB credentials
-  must be **rotated/removed in a controlled deployment**, not silently.
-- `kill_server` still relies on an older JSON-based admin check.
-- Automated tests use synthetic clients and an isolated PostgreSQL fixture.
-- The login sequence is unchanged. The dispatcher resolves sync and async results.
-
-Protocol contract remains **frozen** until the user approves migration.
+- Server 4 loads credentials at startup. See [operations](drift.md).
+- The shutdown action checks the current account role in PostgreSQL and
+  requires the socket that owns the session. It closes the listener so
+  remaining sessions can finish cleanup.

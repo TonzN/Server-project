@@ -41,8 +41,22 @@ SECTIONS = {
         "missing_group_keeps_subscription": "Ukjent gruppe endrer ikke aktivt rom",
         "global_reconnect": "Global chat virker etter ny innlogging",
         "aborted_disconnect_and_delayed_cleanup": "Avbrutt utlogging og forsinket opprydding håndteres",
-        "cleanup_before_file_failure": "Skrivefeil etterlater ingen aktive rom",
+        "cleanup_before_close_failure": "Feil ved lukking av socket etterlater ingen aktive rom",
         "listener_shutdown": "Nedstenging rydder opp i aktive økter",
+    },
+    "Drift og tilgang": {
+        "admin_shutdown": "Bare riktig adminøkt kan stoppe serveren",
+        "revoked_shutdown": "Fjernet adminrettighet gjelder umiddelbart",
+        "role_permissions": "Bare administratorer kan endre roller",
+        "private_logs": "Loggene utelater innhold, token og passord",
+        "parallel_clients": "Samtidige klienter får svar og rydder opp etter seg",
+    },
+    "Infisical og konfigurasjon": {
+        "required_settings": "Ugyldige innstillinger stopper oppstart",
+        "no_fallback": "Infisical-feil aktiverer ikke gamle verdier",
+        "eu_source": "EU-endepunktet brukes ved oppstart",
+        "secret_import": "Import krever bekreftet lesetilgang",
+        "secret_conflict": "Eksisterende verdier overskrives ikke",
     },
     "Testrapport": {
         "report_failure": "Feil vises med testnavn og stopper oppstart",

@@ -16,9 +16,13 @@
 
 ## Before any production use
 
-- [x] Test CRUD with an isolated PostgreSQL cluster and minimal test schema.
-- [ ] Compare the fixture schema against the deployed schema.
-- [ ] Rotate JWT and DB secrets, remove embedded defaults and review legacy
-      users.json. Coordinate session migration.
-- [ ] Verify permission enforcement, including kill_server, and review logging.
-- [ ] Verify TLS termination and external routing. The listener itself uses ws.
+- [x] Align PostgreSQL test tables with deployed column definitions and primary keys.
+- [x] Prepare server4_dev and server4_app with empty tables and new credentials.
+- [x] Remove tracked user fixtures, DB passwords and JWT keys from dev-build.
+- [x] Require PostgreSQL admin and matching connection for graceful shutdown.
+- [x] Test log privacy, permission changes and concurrent loopback clients.
+- [ ] Complete Infisical EU onboarding, verify readback and revoke temporary writer.
+- [ ] Coordinate old shared DB password and JWT rotation with stable Server 3.
+- [ ] Confirm external TLS and real-client routing. Nginx config was inspected only.
+- [ ] Plan versioned migrations, username uniqueness, admin bootstrap and restore drills.
+- [ ] Agree on limits, load targets, monitoring and release automation before rollout.

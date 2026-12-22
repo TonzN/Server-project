@@ -1,6 +1,6 @@
 # Server 4 handoff
 
-Branch `dev-build`. Phase 2 dispatch and room fixes implemented. See [TODO](TODO.md) for
+Branch `dev-build`. Phase 3 in progress. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
 
@@ -23,8 +23,9 @@ incremental changes and prior approval for architecture decisions.
   See [Norwegian workflow guide](ARBEIDSFLYT.md) for manual checks.
 - `python run_server.py` tests, replaces ~/Server-project-dev/server4 and
   launches via SSH. Preserve remote users.json and user_count. The running
-  app can share DB and port 8765 with Server 3. Leave ~/Server-project intact.
+  pre-upgrade copy can still share DB and port with Server 3. New launches
+  use server4_dev. Leave ~/Server-project intact. See [operations](server4/docs/drift.md).
 - Dispatch awaits results only when needed. get_id returns #id. Group history
   takes [group] after join. See [contracts](server4/docs/data-contracts.md).
 - Disconnect cleanup is socket-specific. See [reconnect tests and lifecycle](server4/docs/room-refactor.md).
-  Next verify the actual client and schema before deployment.
+  Next verify Infisical EU activation and the actual client. See TODO.md.

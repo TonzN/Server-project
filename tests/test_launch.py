@@ -19,7 +19,8 @@ class LaunchTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(run_server.bundle(run_server.ROOT))) as archive:
             self.assertIn("server4/server_manager.py", archive.namelist())
             self.assertIn("tests/test_integration.py", archive.namelist())
-            self.assertEqual(archive.read("server4/users.json"), b"{}")
+            self.assertIn("tools/server4_schema.sql", archive.namelist())
+            self.assertNotIn("server4/users.json", archive.namelist())
             self.assertFalse(any(".env" in name or ".venv" in name for name in archive.namelist()))
 
     def test_no_launch_after_failure(self) -> None:

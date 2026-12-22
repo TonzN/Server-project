@@ -24,7 +24,7 @@ def my_action(data, token, *, auth_user: UserContext):
 Reading/updating:
 ```python
 room = auth_user.session.get("subscribed_room")
-auth_user.session["subscribed_room"] = "01234"
+auth_user.session["subscribed_room"] = "07862"
 ```
 
 To retrieve persistent database fields, use the async form:

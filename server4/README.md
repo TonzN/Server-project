@@ -30,7 +30,7 @@ Keep the SSH terminal open. If startup fails after installation, the new
 files remain installed and the previous version remains in server4.previous.
 
 The development listener uses ws://127.0.0.1:8765 on Ubuntu. External TLS and
-routing are separate. Code directories are isolated. Database, Python environment
+routing are separate. Server 4 uses server4_dev. The Python environment
 and port can overlap with Server 3. Run one version at a time on the same port.
 Use a separate database for tests that create or modify accounts or messages.
 
@@ -57,7 +57,7 @@ SERVER4_INTEGRATION=1 python tests/server4_report.py
 ```
 
 Tests start a disposable PostgreSQL cluster with a private Unix socket and
-TCP disabled. Synthetic users and messages use a minimal test schema. WebSocket
+TCP disabled. Synthetic users and messages use [the shared SQL fixture](../tools/server4_schema.sql). WebSocket
 clients connect over loopback on a random port. Tests redirect legacy file
 writes and remove the cluster afterwards. They do not validate the deployed
 schema or use the installed application's database. GitHub Actions runs the
@@ -68,16 +68,16 @@ Registration and login are required checks. A failure blocks installation.
 
 For a local server, provide a PostgreSQL database with the existing schema.
 Set SERVER4_DB_HOST, SERVER4_DB_PORT, SERVER4_DB_NAME, SERVER4_DB_USER and
-SERVER4_DB_PASSWORD in the process environment. SSH runs with the remote
-environment. No .env file is read. Legacy defaults remain in source and
-must be rotated before production. Never commit credentials.
+SERVER4_DB_PASSWORD plus SERVER4_JWT_SECRET in the process environment.
+For Ubuntu, see [Infisical EU and runtime settings](docs/drift.md).
+No .env file is read. Never commit credentials.
 
 ```powershell
 .\.venv\Scripts\python.exe server4/server_manager.py
 ```
 
 Startup opens the configured database pool before listening. It does not
-validate tables or run migrations. users.json remains a legacy fixture.
+validate tables or run migrations. The legacy users.json file is ignored.
 
 ## Reference
 

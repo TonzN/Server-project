@@ -1,10 +1,11 @@
-import json
+import logging
 import re
 from functools import wraps
 
 from data_contracts import SessionProfile
 from db_pool_manager import PoolManager
-from loads import users_file, users_path
+
+logger = logging.getLogger(__name__)
 
 
 #temp cached data
@@ -47,7 +48,7 @@ def with_db_connection(func):
             async with _db_pool.acquire() as conn:
                 return await func(conn, *args, **kwargs)
         except Exception as e:
-            print(f"with_db_connection->Error in database operation: {e}")
+            logger.warning("event=wrapper_failed error=%s", type(e).__name__)
             raise 
     return wrapper
 
@@ -86,14 +87,14 @@ def get_profile(key):
         else:
             return False
     except Exception as e:
-        print(f"Database_manager->get_profile: {type(e).__name__}")
+        logger.warning("event=get_profile_failed error=%s", type(e).__name__)
         return False
 
 def add_profile(key, profile):
     try:
         _user_profiles[key] = profile
     except Exception as e:
-        print(f"Could not add profile {e}")
+        logger.warning("event=add_profile_failed error=%s", type(e).__name__)
         return False
 
 def remove_profile(key):
@@ -120,27 +121,6 @@ def remove_connection_profiles(socket: object) -> set[str]:
             remove_profile(key)
     return names
 
-
-def get_user_json_profile(user):
-    try: 
-        if user in users_file:
-            return users_file[user]
-        else:
-            return False
-    except Exception as e:
-        print(f"Could not retrieve user json profile {e}")
-        return False
-
-def get_all_users_json_profile():
-    return users_file
-
-def update_users_json_file(): #depricated
-    try:
-        with open(users_path, "w") as file:
-            json.dump(users_file, file, indent=4)
-    except Exception as e:
-        print(f"Could not update users file {e}")
-        return False
 
 @with_db_connection
 async def db_create_table(conn, table_name: str, column_defs: dict[str, str]):
@@ -180,7 +160,7 @@ async def db_get_table(
     """
     try:
         if table_name not in whitelisted_tables:
-            print(f"db_get_table->Table {table_name} is not whitelisted")
+            logger.debug("event=db_get_table_rejected")
             return None
 
         # Optional: validate order_by to avoid SQL injection via column name
@@ -192,7 +172,7 @@ async def db_get_table(
             """, table_name)
             cols = {r["column_name"] for r in col_rows}
             if order_by not in cols:
-                print(f"db_get_table->Invalid order_by column: {order_by}")
+                logger.debug("event=db_get_table_rejected")
                 return None
 
         order_clause = ""
@@ -205,26 +185,18 @@ async def db_get_table(
             rows = await conn.fetch(query)
         else:
             if limit <= 0:
-                print("db_get_table->limit must be > 0")
+                logger.debug("event=db_get_table_rejected")
                 return None
             query = f"SELECT * FROM {table_name}{order_clause} LIMIT $1"
             rows = await conn.fetch(query, limit)
 
         if not rows:
-            print("Table is empty, messages template")
-            show = await conn.fetch("""
-                SELECT column_name, data_type
-                FROM information_schema.columns
-                WHERE table_name = 'messages'
-            """)
-            for r in show:
-                print(r)
             return None
 
         return [dict(r) for r in rows]
 
     except Exception as e:
-        print(f"db_get_table->Error: {type(e).__name__}")
+        logger.warning("event=db_get_table_failed error=%s", type(e).__name__)
         return None
 
 
@@ -235,7 +207,7 @@ async def db_get_user_profile(conn, username):
         row = await conn.fetchrow("SELECT * FROM users WHERE username = $1", username)
         return dict(row) if row else None
     except Exception as error:
-        print(f"db_get_user_profile failed: {type(error).__name__}")
+        logger.warning("event=db_get_user_profile_failed error=%s", type(error).__name__)
         return None
 
 
@@ -252,7 +224,7 @@ async def db_find_user_profile(conn, username):
         else:
             return False
     except Exception as e:
-        print(f"db_find_user_profile->Error: {type(e).__name__}")
+        logger.warning("event=db_find_user_profile_failed error=%s", type(e).__name__)
         return None
 
 @with_db_connection
@@ -267,10 +239,10 @@ async def db_update_user_profile(conn, user_data):
             "SET username = $1, password = $2, id = $3, permission_level = $4, security_mode = $5 "
             "WHERE username = $6", *user_data, user_data[0])
         else:
-            print("No user data to update")
+            logger.debug("event=db_update_user_profile_rejected")
             return False
     except Exception as e:
-        print(f"db_update_user_profile->Error: {type(e).__name__}")
+        logger.warning("event=db_update_user_profile_failed error=%s", type(e).__name__)
         return None
 
 @with_db_connection
@@ -292,7 +264,7 @@ async def db_add_user_data(conn, username, value, data):
 
         return await conn.execute(query, data, username)
     except Exception as e:
-        print(f"db_add_user_data failed: {type(e).__name__}")
+        logger.warning("event=db_add_user_data_failed error=%s", type(e).__name__)
         return None
     
 @with_db_connection
@@ -306,7 +278,7 @@ async def db_add_user_profile(conn, user_data):
         "(username, password, id, permission_level, security_mode) "
         "VALUES ($1, $2, $3, $4, $5)", *user_data)
     except Exception as e:
-        print(f"db_add_user_profile->Error: {type(e).__name__}")
+        logger.warning("event=db_add_user_profile_failed error=%s", type(e).__name__)
         return None
 
 @with_db_connection
@@ -322,7 +294,7 @@ async def db_add_multiple_user_profile(conn, user_data):
         "VALUES ($1, $2, $3, $4, $5)", user_data)
     
     except Exception as e:
-        print(f"db_add_multiple_user_profile->Error: {type(e).__name__}")
+        logger.warning("event=db_add_multiple_user_profile_failed error=%s", type(e).__name__)
         return None
 
 
@@ -334,7 +306,7 @@ async def db_delete_user_profile(conn, username):
     try:
         return await conn.execute("DELETE FROM users WHERE username = $1", username)
     except Exception as e:
-        print(f"db_delete_user_profile->Error: {type(e).__name__}")
+        logger.warning("event=db_delete_user_profile_failed error=%s", type(e).__name__)
         return None
 
 @with_db_connection
@@ -344,7 +316,7 @@ async def db_get_all_user_profile(conn):
     try:
         return await conn.fetch("SELECT * FROM users")
     except Exception as e:
-        print(f"db_get_all_user_profile->Error: {type(e).__name__}")
+        logger.warning("event=db_get_all_user_profile_failed error=%s", type(e).__name__)
         return None
 
 @with_db_connection
@@ -363,7 +335,7 @@ async def db_get_value_from_user(conn, value, username):
 
         return await conn.fetch(query, username)
     except Exception as e:
-        print(f"db_get_value_from_user->Error: {type(e).__name__}")
+        logger.warning("event=db_get_value_from_user_failed error=%s", type(e).__name__)
         return None
 
 @with_db_connection
@@ -378,7 +350,7 @@ async def db_get_messages_from_user_to(conn, sender, receiver):
            OR (sender = $2 AND receiver = $1)
         ORDER BY timestamp""", sender, receiver)
     except Exception as e:
-        print(f"db_get_messages_from_user_to->Error: {type(e).__name__}")
+        logger.warning("event=db_get_messages_from_user_to_failed error=%s", type(e).__name__)
         return "db_get_messages_from_user_to->Error: {e}"
 
 @with_db_connection
@@ -389,7 +361,7 @@ async def db_get_all_messages_from(conn, username):
     try:
         return await conn.fetch("SELECT * FROM messages WHERE receiver = $1", username)
     except Exception as e:
-        print(f"db_get_all_messages_from->Error: {type(e).__name__}")
+        logger.warning("event=db_get_all_messages_from_failed error=%s", type(e).__name__)
         return None
 
 @with_db_connection
@@ -404,7 +376,7 @@ async def db_add_message(conn, data):
         "(sender, receiver, message) "
         "VALUES ($1, $2, $3)", *data)
     except Exception as e:
-        print(f"db_add_message->Error: {type(e).__name__}")
+        logger.warning("event=db_add_message_failed error=%s", type(e).__name__)
         return None
 
 @with_db_connection
@@ -422,13 +394,13 @@ async def db_remove_message(conn, message_id):
         deleted_count = int(result.split(" ")[1])
 
         if deleted_count == 0:
-            print(f"db_remove_message->No message found with id {message_id}")
+            logger.debug("event=db_remove_message_rejected")
             return False
 
         return True
 
     except Exception as e:
-        print(f"db_remove_message->Error: {type(e).__name__}")
+        logger.warning("event=db_remove_message_failed error=%s", type(e).__name__)
         return False
 
 @with_db_connection

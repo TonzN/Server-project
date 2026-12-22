@@ -18,7 +18,7 @@ See [room ownership and persistence changes](room-refactor.md).
 PostgreSQL cluster and real loopback WebSockets. They cover profile CRUD,
 registration, wrong passwords, login without a socket field, heartbeat, disconnect,
 DM and group delivery, storage, offline behavior and malformed packets.
-See [test commands](../README.md#full-suite). The fixture schema is minimal.
+See [test commands](../README.md#full-suite). Tests use the Server 4 SQL baseline.
 
 ## Known issues
 
@@ -28,6 +28,6 @@ See [test commands](../README.md#full-suite). The fixture schema is minimal.
   action rejects an existing account with the same name. Historical collisions
   after account deletion cannot be distinguished from group messages.
 - A failed or skipped DM send can skip persistence.
-- JWT secrets, DB fallbacks and legacy JSON admin checks need review.
+- The stable Server 3 checkout still requires separate legacy credential rotation.
 
 See [open work](../../TODO.md) before changing behavior or deploying.

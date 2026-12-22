@@ -1,5 +1,8 @@
+import logging
 from data_contracts import DirectRoom, GroupMember, SessionProfile
 from server_utils import get_random_room_id
+
+logger = logging.getLogger(__name__)
 
 
 class GroupChat:
@@ -28,7 +31,6 @@ _user_room2 = {}
 _rooms: dict[str, DirectRoom] = {}
 _room_invites = {}
 _groups = {"global": GroupChat("global")}
-debug_room = False
 
 def join_2user_room(user, room_id):
     """Mark user as active in an existing room."""
@@ -36,17 +38,11 @@ def join_2user_room(user, room_id):
     room = get_2user_room(room_id)
 
     if not room:
-        print(
-            f"join_2user_room->Error: "
-            f"Room {room_id} not found"
-        )
+        logger.debug("event=join_2user_room_rejected")
         return False
 
     if user not in room["users"]:
-        print(
-            f"join_2user_room->Error: "
-            f"User {user} does not belong to room {room_id}"
-        )
+        logger.debug("event=join_2user_room_rejected")
         return False
 
     room["active_users"].add(user)
@@ -64,21 +60,12 @@ def leave_2user_room(user, room_id):
         return False
     
     except Exception as e:
-        print(f"leave_2user_room->Error: {e} Room ID: {room_id}, User: {user}")
+        logger.warning("event=leave_2user_room_failed error=%s", type(e).__name__)
         return False
         
 
 
 def get_2user_room(room_id):
-    if debug_room:
-        print(f"ALL ROOMS: {_rooms}") #??????????????
-        for keys in _rooms:
-            print("keys", keys)
-            try:
-                print(keys in _rooms)
-            except Exception as e:                                    
-                print(f"{e}")
-
     if room_id in _rooms:
         return _rooms[room_id]
     else:
@@ -96,10 +83,7 @@ def create_2user_room(sender, receiver):
             room_id = _user_room2[key]
 
             if room_id in _rooms:
-                print(
-                    f"Room already exists between "
-                    f"{sender} and {receiver}"
-                )
+                logger.debug("event=dm_reused")
 
                 # Sender becomes active in the existing room
                 _rooms[room_id]["active_users"].add(sender)
@@ -119,15 +103,12 @@ def create_2user_room(sender, receiver):
             "active_users": {sender}
         }
 
-        print(
-            f"Created room between {sender} and {receiver} "
-            f"with ID {room_id}"
-        )
+        logger.debug("event=dm_created")
 
         return "created", room_id
 
     except Exception as e:
-        print(f"create_2user_room->Error: {e}")
+        logger.warning("event=create_2user_room_failed error=%s", type(e).__name__)
         return None
     
 def switch2_user_room(senderprofile: SessionProfile, new_room_id: str) -> bool:
@@ -159,7 +140,7 @@ def switch2_user_room(senderprofile: SessionProfile, new_room_id: str) -> bool:
 
     except Exception as e:
 
-        print(f"switch2_user_room->Error: {e}")
+        logger.warning("event=switch2_user_room_failed error=%s", type(e).__name__)
 
         return False
 
@@ -173,7 +154,7 @@ def exit_2user_room(senderprofile, sender, receiver, id=None):
         senderprofile["subscribed_room"] = None
         return True
     except Exception as e:
-        print(f"exit_2user_room->Error: {e}")
+        logger.warning("event=exit_2user_room_failed error=%s", type(e).__name__)
         return False
 
 def delete_2user_room(sender, receiver, old_room_id, key=None):
@@ -189,10 +170,10 @@ def delete_2user_room(sender, receiver, old_room_id, key=None):
                 del _rooms[room_id]
             return True
         else:
-            print("Room does not exist for these users")
+            logger.debug("event=delete_2user_room_rejected")
             return False
     except Exception as e:
-        print(f"delete_2user_room->Error: {e}")
+        logger.warning("event=delete_2user_room_failed error=%s", type(e).__name__)
         return False
     
 def get_2user_room_id(sender, receiver):
@@ -207,7 +188,7 @@ def get_2user_room_id(sender, receiver):
         else:
             return None
     except Exception as e:
-        print(f"Could not get 2 user room {e}")
+        logger.warning("event=get_2user_room_id_failed error=%s", type(e).__name__)
         return None
 
 def disconnect_member(username: str) -> None:
@@ -238,14 +219,14 @@ def get_group(group):
         else:
             return None
     except Exception as e:
-        print(f"Databasemanager-> get_group: {e}")
+        logger.warning("event=get_group_failed error=%s", type(e).__name__)
         return False
     
 def add_group(group_name, group):
     try:
         _groups[group_name] = group
     except Exception as e:
-        print(f"Could not add group {e}")
+        logger.warning("event=add_group_failed error=%s", type(e).__name__)
         return False
 
 def remove_group(group_name):  
@@ -277,10 +258,10 @@ def automated_room_asignment(senderprofile, sender, reciever, message_type, id=N
             if room_id:
                 return list(get_2user_room(room_id)["active_users"])
             else:
-                print(f"automated_room_asignment->No room found for users {sender} and {reciever}")
+                logger.debug("event=automated_room_asignment_rejected")
                 return 
     
     except Exception as e:
-        print(f"automated_room_asignment->Error: {e}")
+        logger.warning("event=automated_room_asignment_failed error=%s", type(e).__name__)
         return None
     

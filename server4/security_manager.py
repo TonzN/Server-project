@@ -1,7 +1,10 @@
+import logging
 from auth_context import authenticated, UserContext
 from database_manager import db_add_user_data, db_get_user_profile
 from loads import config
 import server_utils as utils
+
+logger = logging.getLogger(__name__)
 
 async def verify_user(user_data, token):
     """Verify the user by checking the username and password against the database."""
@@ -11,7 +14,7 @@ async def verify_user(user_data, token):
         token = token
 
     except Exception as e:
-        print(f"verify_user->invalid data provided {e}")
+        logger.warning("event=verify_user_failed error=%s", type(e).__name__)
         return 0
     
     try:
@@ -25,7 +28,7 @@ async def verify_user(user_data, token):
                     return 0
             return 2 # token already in use/user already logged in
     except Exception as e:
-        print(f"verify_user->Error retrieving user profile: {e}")
+        logger.warning("event=verify_user_failed error=%s", type(e).__name__)
     return 0
 
 @authenticated(denied="get_permission_level->Unverfied token")
@@ -67,7 +70,7 @@ async def change_persmission_level(data, token, *, auth_user: UserContext):
                 updated = await db_add_user_data(target_user, "permission_level", new_access_level)
                 if not updated:
                     return "change_permission_level->Database update failed"
-                print(f"User {target_user} now has permission level {new_access_level}")
+                logger.info("event=permission_changed")
                 return "Success"
             else:
                 return "Not high enough access level to do this"

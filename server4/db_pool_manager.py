@@ -1,5 +1,9 @@
+import logging
+from loads import runtime_settings
+
 import asyncpg as pg
-import os
+
+logger = logging.getLogger(__name__)
 
 class PoolManager:
     """Manages multiple database connection pools. 
@@ -36,15 +40,16 @@ class PoolManager:
 async def setup_db_connectionpool():
     """Set up a connection pool to the database.  """
     try:
+        settings = runtime_settings()
         pool = await pg.create_pool(
-            host=os.getenv("SERVER4_DB_HOST", "127.0.0.1"),
-            port=int(os.getenv("SERVER4_DB_PORT", "5432")),
-            database=os.getenv("SERVER4_DB_NAME", "database"),
-            user=os.getenv("SERVER4_DB_USER", "toni"),
-            password=os.getenv("SERVER4_DB_PASSWORD", "1234")
+            host=settings["SERVER4_DB_HOST"],
+            port=int(settings["SERVER4_DB_PORT"]),
+            database=settings["SERVER4_DB_NAME"],
+            user=settings["SERVER4_DB_USER"],
+            password=settings["SERVER4_DB_PASSWORD"],
         )
         return pool
         
     except Exception as e:
-        print(f"setup_db_connectionpool->Database connection pool error: {e}")
+        logger.warning("event=setup_db_connectionpool_failed error=%s", type(e).__name__)
         return None

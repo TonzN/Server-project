@@ -100,7 +100,7 @@ verifies JWT and looks up `session_key` in `_user_profiles`:
 profile = get_user_profile(token)
 if profile:
     current_room = profile.get("subscribed_room")
-    profile["subscribed_room"] = "01234"
+    profile["subscribed_room"] = "07862"
     profile["heartbeat"] = time.time()
 ```
 
@@ -124,7 +124,7 @@ A DM room contains `{"users": ["alice","bob"], "active_users": {"alice"}}`.
 joined participants. Both are Python objects, not wire JSON. Example:
 
 ```python
-room = get_2user_room("01234")
+room = get_2user_room("07862")
 if room and "bob" in room["users"]:
     room["active_users"].add("bob")
 ```

@@ -4,7 +4,9 @@
 
 Development on `dev-build` targets **[Server 4](server4/README.md)**, a Python
 WebSocket server for accounts, direct messages and group chat backed by PostgreSQL.
-Server 3 remains the stable reference.
+Server 3 remains the stable reference. Its dev-build copy requires
+`SERVER3_DB_PASSWORD` and `SERVER3_JWT_SECRET` from the environment.
+Keep user fixtures outside Git. See [Server 4 operations](server4/docs/drift.md).
 
 From Windows, run `python run_server.py` to test local changes, sync them to
 Ubuntu and start Server 4 over SSH. Stop the previous instance first. Keep the
