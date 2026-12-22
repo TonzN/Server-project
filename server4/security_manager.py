@@ -1,6 +1,6 @@
 from auth_context import authenticated, UserContext
-from loads import *
-from database_manager import *
+from database_manager import db_add_user_data, db_get_user_profile
+from loads import config
 import server_utils as utils
 
 async def verify_user(user_data, token):

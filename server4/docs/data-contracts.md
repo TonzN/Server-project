@@ -24,8 +24,7 @@ Access after parsing: `packet.action`, `packet.data`, `packet.tag`,
 returns `Packet` or `False`.
 
 ## 2. Outgoing envelope
-`server_manager.create_reponse(payload, tag)` delegates to
-`data_contracts.build_response`:
+All replies and chat pushes use `data_contracts.build_response`. Example
 
 ```json
 {"data":["pong","req-42"]}
@@ -152,25 +151,40 @@ for record in history or []:
 ```
 
 The current code returns before storing if the recipient is offline or not in
-the active DM room, despite a contradictory docstring. Treat offline delivery
-as **not currently guaranteed**, not a feature.
+the active DM room. A failed send skips persistence.
 
 ## 7. Group and chat history
 `GroupChat("global")` has `name` (string), and `users` (dictionary keyed
 by username). Add via `group.add_user({"name":"alice"})` and remove via
 `group.remove_user("alice")`.
 
-Chat history queries return asyncpg records which `serialize_record` converts
-to dictionaries, converting datetime `timestamp` to ISO 8601 strings. A
-history response payload resembles:
+After login, `get_id` ignores its data and returns the session ID prefixed
+with #, for example `#00001`. Use an empty list as data.
+
+| Action | Data | History label in user |
+| --- | --- | --- |
+| pull_chat_history | ["global"] after join_group_chat | Group name |
+| pull_all_chat_history | [] | Requesting username |
+| pull_user_chat_history_to_user | ["bob"] | Peer username |
+
+The new group action checks membership and subscription, then orders by
+timestamp and message_id. An empty group returns an empty message list.
+Invalid input, unauthenticated callers and non-members receive
+`pull_group_chat_history->invalid data`, `pull_group_chat_history->invalid token`
+and `pull_group_chat_history->not in group` respectively. Query failures
+and ambiguous receivers return `pull_group_chat_history->Did not send request`.
+
+`build_history` copies asyncpg records into dictionaries, converting datetime
+timestamps to ISO 8601 strings. A DM history payload resembles
 
 ```python
 {"user": "bob", "message": [{"sender":"alice", "receiver":"bob",
     "message":"hello", "timestamp":"2026-10-12T15:00:00"}], "signal":"chat"}
 ```
 
-Actual keys also depend on the PostgreSQL table schema. The outer WebSocket
-wrapper might contain a **stringified** version of the above object.
+Actual keys depend on the PostgreSQL table schema. History replies contain
+the string representation of this object in data[0]. Live pushes carry the
+object directly and retain the extra top-level signals field for groups.
 
 ## 8. Extending data safely
 Add a field to the appropriate internal TypedDict in `data_contracts.py`,

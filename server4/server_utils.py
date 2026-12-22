@@ -1,6 +1,12 @@
-from loads import *
+import datetime
 import random
-from database_manager import *
+import uuid
+
+from argon2 import PasswordHasher
+import jwt
+
+from database_manager import get_profile
+from loads import config
 
 secret_key = "ving78"
 server_rsa_key = None
@@ -35,14 +41,11 @@ def gen_user_id():
     config["user_count"]
     return id
 
-def get_id(msg, token):
+def get_id(msg: object, token: str) -> str:
+    """Ignore client input and return the authenticated ID or the legacy denial."""
     user = get_user_profile(token)
-    if user:
-        username = user["name"]
-        id  = user["id"]
-        return f"#{id}"
-    
-    return "Unverfied token"
+    return f"#{user['id']}" if user else "Unverfied token"
+
 
 def generate_token():
     """Generate a JWT token for the user.
@@ -102,20 +105,3 @@ def get_user_profile(token):
     except Exception as e:
         print(f"Error: get_user_profile: {e}")
         return False
-
-def json_to_arr_ordered(json_data, field_order):
-    """Convert JSON data to a table format. Only for tranfering json to db
-       Order of array is determined by field_order
-       json_data: dict or list of dicts"""
-    try:
-        if type(json_data) == list:
-            #returns array of users with data ordered by field_order
-            return [[user.get(field, None) for field in field_order] for user in json_data]
-        elif type(json_data) == dict:
-            #returns array ordered by field_order 
-            return [json_data.get(field, None) for field in field_order]
-        
-    except Exception as e:
-        print(f"Error: json_to_arr_ordered: {field_order}, {json_data}, Exception: {e}")
-        return False
-

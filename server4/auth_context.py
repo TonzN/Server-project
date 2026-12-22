@@ -4,14 +4,15 @@ from functools import wraps
 from typing import Any
 import inspect
 
+from data_contracts import DatabaseUser, SessionProfile
 from server_utils import get_user_profile
 from database_manager import db_get_user_profile
 
 @dataclass(frozen=True)
 class UserContext:
     token: str
-    session: dict
-    account: dict | None = None
+    session: SessionProfile
+    account: DatabaseUser | None = None
 
     @property
     def username(self) -> str:

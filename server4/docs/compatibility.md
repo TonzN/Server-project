@@ -2,7 +2,7 @@
 
 ## Explicitly frozen
 No changes to:
-- `config.json` action keys or dispatch categories;
+- `config.json` action keys;
 - request JSON fields or response envelope, including newline framing;
 - JWT handshake order or client-facing action names;
 - handler positional `data` layouts or observed return strings;
@@ -22,8 +22,11 @@ See [test commands](../README.md#full-suite). The fixture schema is minimal.
 
 ## Known issues
 
-- `get_id` is synchronous but registered for async dispatch.
-- `pull_chat_history` points to an absent `pull_group_chat_history`.
+- The new group history action requires active membership. The legacy
+  `pull_all_chat_history` still reads global history for authenticated sessions.
+  The database stores both DM usernames and group names in receiver. The new
+  action rejects an existing account with the same name. Historical collisions
+  after account deletion cannot be distinguished from group messages.
 - A failed or skipped DM send can skip persistence.
 - JWT secrets, DB fallbacks and legacy JSON admin checks need review.
 

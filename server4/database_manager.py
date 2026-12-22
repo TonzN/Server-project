@@ -1,13 +1,15 @@
-from loads import *
-from db_pool_manager import *
-from psycopg2.extensions import quote_ident  # tiny helper
-import server_utils as utils
+import json
 import re
+from functools import wraps
+
+from data_contracts import SessionProfile
+from db_pool_manager import PoolManager
+from loads import users_file, users_path
 
 
 #temp cached data
 _online_users = {} # online users are stored here
-_user_profiles = {} # user profiles are stored here
+_user_profiles: dict[str, SessionProfile] = {}
 
 
 
@@ -36,6 +38,7 @@ def _quote_ident(ident: str) -> str:
 
 def with_db_connection(func):
     """Decorator to manage database connections.  """
+    @wraps(func)
     async def wrapper(*args, **kwargs):
         _db_pool = server_pool.get_pool("main_pool") #get the pool
         if _db_pool is None:
@@ -83,7 +86,7 @@ def get_profile(key):
         else:
             return False
     except Exception as e:
-        print(f"Database_manager->get_profile: {e}, key: {key}, profile: {_user_profiles}")
+        print(f"Database_manager->get_profile: {type(e).__name__}")
         return False
 
 def add_profile(key, profile):
@@ -97,6 +100,26 @@ def remove_profile(key):
     if key in _user_profiles:
         _user_profiles[key] = None
         del _user_profiles[key]
+
+def get_session_socket(username: str) -> object | None:
+    """Find a pending or orphaned login even when the online registry lacks it."""
+    for profile in _user_profiles.values():
+        if profile["name"] == username:
+            return profile["socket"]
+    return None
+
+
+def remove_connection_profiles(socket: object) -> set[str]:
+    """Drop profiles owned by a socket even when the token has already expired."""
+    names = set()
+    for key, profile in tuple(_user_profiles.items()):
+        if profile["socket"] is socket:
+            names.add(profile["name"])
+            profile["subscribed_room"] = None
+            profile["rooms_joined"].clear()
+            remove_profile(key)
+    return names
+
 
 def get_user_json_profile(user):
     try: 
@@ -118,14 +141,6 @@ def update_users_json_file(): #depricated
     except Exception as e:
         print(f"Could not update users file {e}")
         return False
-
-#Database management
-
-#super cool algorithm to get frequently used data
-
-#main_pool = wait_for(server_pool.get_pool, 0, "main_pool")
-#if not main_pool:
- #   raise RuntimeError("Database_manager->waitfor(main_pool)-> Could not get main pool")
 
 @with_db_connection
 async def db_create_table(conn, table_name: str, column_defs: dict[str, str]):
@@ -209,7 +224,7 @@ async def db_get_table(
         return [dict(r) for r in rows]
 
     except Exception as e:
-        print(f"db_get_table->Error: {e}")
+        print(f"db_get_table->Error: {type(e).__name__}")
         return None
 
 
@@ -217,22 +232,12 @@ async def db_get_table(
 async def db_get_user_profile(conn, username):
     """Get user profile from database. Connected by the pool manager"""
     try:
-        isempty = await conn.fetch("SELECT * FROM users")
-        if len(isempty) == 0: #for debugging incase the table is actually empty
-            print("Table is empty, users template")
-            rows = await conn.fetch("""
-                SELECT column_name, data_type
-                FROM information_schema.columns
-                WHERE table_name = 'users'
-            """)
-            for r in rows:
-                print(r)
-
-        user = await conn.fetch("SELECT * FROM users WHERE username = $1", username)
-        return  dict(user[0])
-    except Exception as e:
-        print(f"db_get_user_profile->Error: {e}")
+        row = await conn.fetchrow("SELECT * FROM users WHERE username = $1", username)
+        return dict(row) if row else None
+    except Exception as error:
+        print(f"db_get_user_profile failed: {type(error).__name__}")
         return None
+
 
 @with_db_connection
 async def db_find_user_profile(conn, username):
@@ -247,7 +252,7 @@ async def db_find_user_profile(conn, username):
         else:
             return False
     except Exception as e:
-        print(f"db_find_user_profile->Error: {e}")
+        print(f"db_find_user_profile->Error: {type(e).__name__}")
         return None
 
 @with_db_connection
@@ -265,7 +270,7 @@ async def db_update_user_profile(conn, user_data):
             print("No user data to update")
             return False
     except Exception as e:
-        print(f"db_update_user_profile->Error: {e}")
+        print(f"db_update_user_profile->Error: {type(e).__name__}")
         return None
 
 @with_db_connection
@@ -287,7 +292,7 @@ async def db_add_user_data(conn, username, value, data):
 
         return await conn.execute(query, data, username)
     except Exception as e:
-        print(f"db_add_user_data->Error: {e} \n username: {username}, value: {value}, data: {data}")
+        print(f"db_add_user_data failed: {type(e).__name__}")
         return None
     
 @with_db_connection
@@ -301,7 +306,7 @@ async def db_add_user_profile(conn, user_data):
         "(username, password, id, permission_level, security_mode) "
         "VALUES ($1, $2, $3, $4, $5)", *user_data)
     except Exception as e:
-        print(f"db_add_user_profile->Error: {e}")
+        print(f"db_add_user_profile->Error: {type(e).__name__}")
         return None
 
 @with_db_connection
@@ -317,7 +322,7 @@ async def db_add_multiple_user_profile(conn, user_data):
         "VALUES ($1, $2, $3, $4, $5)", user_data)
     
     except Exception as e:
-        print(f"db_add_multiple_user_profile->Error: {e}")
+        print(f"db_add_multiple_user_profile->Error: {type(e).__name__}")
         return None
 
 
@@ -329,7 +334,7 @@ async def db_delete_user_profile(conn, username):
     try:
         return await conn.execute("DELETE FROM users WHERE username = $1", username)
     except Exception as e:
-        print(f"db_delete_user_profile->Error: {e}")
+        print(f"db_delete_user_profile->Error: {type(e).__name__}")
         return None
 
 @with_db_connection
@@ -339,7 +344,7 @@ async def db_get_all_user_profile(conn):
     try:
         return await conn.fetch("SELECT * FROM users")
     except Exception as e:
-        print(f"db_get_all_user_profile->Error: {e}")
+        print(f"db_get_all_user_profile->Error: {type(e).__name__}")
         return None
 
 @with_db_connection
@@ -358,7 +363,7 @@ async def db_get_value_from_user(conn, value, username):
 
         return await conn.fetch(query, username)
     except Exception as e:
-        print(f"db_get_value_from_user->Error: {e}")
+        print(f"db_get_value_from_user->Error: {type(e).__name__}")
         return None
 
 @with_db_connection
@@ -373,7 +378,7 @@ async def db_get_messages_from_user_to(conn, sender, receiver):
            OR (sender = $2 AND receiver = $1)
         ORDER BY timestamp""", sender, receiver)
     except Exception as e:
-        print(f"db_get_messages_from_user_to->Error: {e}")
+        print(f"db_get_messages_from_user_to->Error: {type(e).__name__}")
         return "db_get_messages_from_user_to->Error: {e}"
 
 @with_db_connection
@@ -384,7 +389,7 @@ async def db_get_all_messages_from(conn, username):
     try:
         return await conn.fetch("SELECT * FROM messages WHERE receiver = $1", username)
     except Exception as e:
-        print(f"db_get_all_messages_from->Error: {e}")
+        print(f"db_get_all_messages_from->Error: {type(e).__name__}")
         return None
 
 @with_db_connection
@@ -399,7 +404,7 @@ async def db_add_message(conn, data):
         "(sender, receiver, message) "
         "VALUES ($1, $2, $3)", *data)
     except Exception as e:
-        print(f"db_add_message->Error: {e}")
+        print(f"db_add_message->Error: {type(e).__name__}")
         return None
 
 @with_db_connection
@@ -423,17 +428,15 @@ async def db_remove_message(conn, message_id):
         return True
 
     except Exception as e:
-        print(f"db_remove_message->Error: {e}")
+        print(f"db_remove_message->Error: {type(e).__name__}")
         return False
 
 @with_db_connection
-async def db_get_all_messages_from_group(conn, group):
-    """Get all messages from database. Connected by the pool manager\n
-       conn: automatically handled by the pool manager"""
-    try:
-        return await conn.fetch("SELECT * FROM messages"
-                                "WHERE group = $1", group)
-    except Exception as e:
-        print(f"db_get_all_messages_from_group->Error: {e}")
-        return None
-
+async def db_get_all_messages_from_group(conn, group: str) -> list:
+    """Read one group receiver in chronological order, resolving timestamp ties by ID."""
+    return await conn.fetch(
+        "SELECT * FROM messages WHERE receiver = $1 "
+        "AND NOT EXISTS (SELECT 1 FROM users WHERE username = $1) "
+        "ORDER BY timestamp, message_id",
+        group,
+    )

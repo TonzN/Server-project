@@ -83,6 +83,23 @@ La tunnelen stå åpen og bruk `ws://127.0.0.1:18765` i klienten på PC-en.
 Stopp tunnelen med Ctrl+C i det andre vinduet. For en egen klientimplementasjon,
 se [innloggingsrekkefølge](server4/docs/data-flow.md#connectionlogin-sequence).
 
+### Sjekke ID, historikk og ny innlogging
+
+Etter innlogging kan du prøve disse handlingene i klienten. Bruk øktens token
+og en egen tag per forespørsel. Eksemplene viser bare innholdet i `data`.
+
+| Handling | Data | Forventet resultat |
+| --- | --- | --- |
+| `get_id` | `[]` | Din ID med # foran |
+| `join_group_chat` | `["global"]` | `join_group_chat->success` |
+| `pull_chat_history` | `["global"]` | Meldinger i tidsrekkefølge, eventuelt en tom liste |
+
+Lukk klienten uten å melde deg ut av gruppen. Logg inn igjen og bli med i
+global på nytt. Du skal få samme suksessvar og kunne sende og motta meldinger.
+For en automatisk test uten varige data, kjør `python run_server.py --test`.
+Testen `test_aborted_disconnect_and_delayed_cleanup` simulerer også at den
+vanlige utloggingsrutinen aldri ble kjørt.
+
 ### Hva erstattes ved oppstart?
 
 Når testene består og porten er ledig, erstattes `~/Server-project-dev/server4`

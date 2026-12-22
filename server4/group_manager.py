@@ -1,7 +1,11 @@
+from data_contracts import DirectRoom, GroupMember, SessionProfile
+from server_utils import get_random_room_id
+
+
 class GroupChat:
     def __init__(self, name):
         self.name = name
-        self.users = {}
+        self.users: dict[str, GroupMember] = {}
     
     def find_user(self, username):
         return self.users.get(username)
@@ -21,7 +25,7 @@ class GroupChat:
 
 # Room/group state is owned by this module, not database_manager.
 _user_room2 = {}
-_rooms = {}
+_rooms: dict[str, DirectRoom] = {}
 _room_invites = {}
 _groups = {"global": GroupChat("global")}
 debug_room = False
@@ -106,7 +110,6 @@ def create_2user_room(sender, receiver):
             del _user_room2[key]
 
         # Create new room
-        from server_utils import get_random_room_id
         room_id = str(get_random_room_id())
 
         _user_room2[key] = room_id
@@ -127,7 +130,7 @@ def create_2user_room(sender, receiver):
         print(f"create_2user_room->Error: {e}")
         return None
     
-def switch2_user_room(senderprofile, new_room_id):
+def switch2_user_room(senderprofile: SessionProfile, new_room_id: str) -> bool:
 
     try:
 
@@ -206,6 +209,18 @@ def get_2user_room_id(sender, receiver):
     except Exception as e:
         print(f"Could not get 2 user room {e}")
         return None
+
+def disconnect_member(username: str) -> None:
+    """Clear transient group, DM and invite state while retaining peer memberships."""
+    for group in _groups.values():
+        group.remove_user(username)
+    for room_id, room in tuple(_rooms.items()):
+        if username in room["users"]:
+            room["active_users"].discard(username)
+            if not room["active_users"]:
+                delete_2user_room(*room["users"], room_id)
+    _room_invites.pop(username, None)
+
 
 def get_room_invite(user):
     """Get room invite from the room invites list

@@ -1,17 +1,25 @@
-import threading
-import json
-import websockets
+import asyncio
+import inspect
 import time
-import os
-import server_utils as utils
-from loads import *
-from message_manager import *
-from request_manager import *
-from database_manager import *
-from security_manager import *
-from group_manager import *
+from typing import Any
+from websockets.exceptions import ConnectionClosed
+
+import websockets
+
 import datapacket_manager as dp
-from data_contracts import build_session_profile, build_response
+import server_utils as utils
+from data_contracts import DatabaseUser, build_session_profile, build_response, user_insert_values
+from database_manager import (add_profile, add_user, db_add_user_profile, db_get_user_profile,
+                              get_session_socket, get_user, remove_connection_profiles, remove_user, server_pool,
+                              update_users_json_file)
+from group_manager import add_room_invite, disconnect_member
+from loads import config
+from message_manager import (message_group, message_user, pull_all_chat_history,
+                             pull_group_chat_history, pull_user_chat_history_to_user)
+from request_manager import (join_group_chat, join_room, kill_server, leave_group_chat,
+                             leave_room, ping, show_online_users, update_users_count)
+from security_manager import change_persmission_level, get_permission_level, verify_user
+from server_utils import get_id, get_user_profile
 
 HOST = config["HOST"]
 PORT = config["PORT"]
@@ -24,76 +32,68 @@ recieve_timeout = 9 #timeout time for sending or recieving, gives time for users
 standby_time = 60*5 #time you allow someone to be trying to login
 timeout = 30 #heartbeat timout time, if a user doesnt ping the server within this time it disconnects
 
-#all functrions created must have an id passed
 
-def create_reponse(data, tag):
-    """Creates a response packet to be sent to the client."""
-    packet = build_response(data, tag)
-    return packet
+def clear_connection(socket: object, username: str | None) -> None:
+    """Release socket-owned sessions and memberships without evicting a newer login."""
+    names = remove_connection_profiles(socket)
+    if username:
+        names.add(username)
+    for name in names:
+        owner = get_user(name)
+        if owner is socket or owner is None:
+            remove_user(name)
+            disconnect_member(name)
 
-async def set_client(userdata, token): #only used when a client joins! profile contains server data important to run clients
-    """Sets up the client profile and adds it to the server.
-        This function verifies the user, creates a session profile, and adds the user to the server's user list.
-        It also handles the case where the user is already logged in or if the token is invalid.
-        Users can't be connected if this isnt called first, this is the first step of the login sequence."""
-    try: 
-        username = userdata["username"]
-        sock = userdata["socket"]
-    except Exception as e:
-        print(f"invalid userdata {e}")
+
+async def set_client(userdata: dict, token: str) -> bool:
+    """Verify credentials, reject duplicate connections and start a clean session."""
+    if not isinstance(userdata, dict) or "username" not in userdata or "socket" not in userdata:
         return False
-    
-    if await verify_user(userdata, token) == 1:
-        user = get_user(username)
-        if not user: #prevents same user being connected from 2 sessions
-            payload = utils.validate_token(token) 
-            userfile = await db_get_user_profile(username) #gets user profile from database
-            if payload and userfile: 
-                """user profile manages a clients session data to keep it alive and info the server needs of the client, must not be sent to client"""
-                session_key = payload["session_key"] #session key lets you access the users session profile, socket and username
-                profile = build_session_profile(userfile, sock, time.time())
-                add_profile(session_key, profile)
-                add_room_invite(username) #adds user to room invites list
-                print(f"User: {username} connected to server")
-                return True 
-            
-            print("Weird things happens with token") #if something wrong happens here debug the server utils
-        print("User already logged in")
+    username = userdata["username"]
+    socket = userdata["socket"]
+    if await verify_user(userdata, token) != 1:
         return False
+
+    userfile = await db_get_user_profile(username)
+    payload = utils.validate_token(token)
+    if not payload or not userfile:
+        return False
+
+    # Check ownership after the final await. A closed connection may still be unwinding.
+    previous = get_user(username) or get_session_socket(username)
+    if previous is not None:
+        if getattr(previous, "close_code", None) is None:
+            return False
+        clear_connection(previous, username)
     else:
-        return False
+        disconnect_member(username)
+
+    profile = build_session_profile(userfile, socket, time.time())
+    add_profile(payload["session_key"], profile)
+    add_room_invite(username)
+    return True
+
 
 async def safe_client_disconnect(client_socket, loop, username, token):
-    """
-    Safely disconnects a client from the server. This function handles the disconnection process,"""
-    update_users_json_file()
-        
-    if username:
-        user = get_user(username)
-        if user:
-            remove_user(username)
-            print(f"User {username} disconnected")
-    
-    payload = utils.validate_token(token)
-    if payload:
-        session_key = payload["session_key"]
-        try:
-            user_profile = get_user_profile(token)
-            if user_profile:
-                rooms_joined = user_profile["rooms_joined"]
-                for room in rooms_joined:
-                    key = room[0]
-                    room_id = room[1]
-                    delete_2user_room(None, None, room_id, key) #cleans up all 2 user rooms the user was in
-        except Exception as e:
-            print(f"safe_client_disconnect->Error cleaning up rooms: {e}")
-
-        remove_profile(session_key)
+    """Release in-memory state before fallible legacy I/O, even for expired tokens."""
+    try:
+        clear_connection(client_socket, username)
         utils.invalidate_token(token)
+        update_users_json_file()
+    finally:
+        await client_socket.close()
 
-    await client_socket.close()
-    #print("disconnect user...")
-    return
+
+async def dispatch_action(action: str, data: Any, token: str | None) -> str:
+    """Call a configured action once and stringify its resolved result for legacy clients."""
+    if not token and action not in message_function_keys:
+        return "WARNING: Missing token, please login again"
+    handler = globals()[func_keys[action]]
+    result = handler(data, token)
+    if inspect.isawaitable(result):
+        result = await result
+    return str(result)
+
 
 async def client_recieve_handler(websocket, loop, recieve_timout):
     """
@@ -131,7 +131,7 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
         #   print(f"Successfully unpacked data \n function: {function} \n data: {msg}")
         else:
             print("client_recieve_handler->Error unpacking data, invalid packet format")
-            response = create_reponse("Invalid packet format", "error")
+            response = build_response("Invalid packet format", "error")
             await websocket.send(response.encode()) 
             return False
 
@@ -141,28 +141,21 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
                 if function != "ping" and function != "show_online_users" and print_incoming_requests:
                     print(f"Function: {function} \n Tag: {tag}")
                     print(f"function_keys: {function in func_keys} \n async_function_keys: {function in async_function_keys} \n message_function_keys: {function in message_function_keys}\n")
-                if function in message_function_keys: #functions with unique cases needs its own call
-                    response =  str(await globals()[func_keys[function]](msg, token)) 
-                elif function in async_function_keys and token: #functions that are async and need to be awaited
-                    response = str(await globals()[func_keys[function]](msg, token))
-                elif token: 
-                    response = str(globals()[func_keys[function]](msg, token)) 
-                elif not token:
-                    response = str("WARNING: Missing token, please login again")
+                response = await dispatch_action(function, msg, token)
 
             except Exception as e: #sends back error message, this error means something wrong happened while running given function
                 print(f"CRH->Function is not a valid server request: {e}\n Error at: {function}")
-                response = create_reponse("Attempted running function and failed.\n Check if the input passed is right", tag)
+                response = build_response("Attempted running function and failed.\n Check if the input passed is right", tag)
                 await websocket.send(response.encode())
                 return False
         else:
-            response = create_reponse(f"invalid action: {function} | {function in func_keys}", tag)
+            response = build_response(f"invalid action: {function} | {function in func_keys}", tag)
             await websocket.send(response.encode())
             return False
 
         if response:
             msg = response
-            response = create_reponse(response, tag)
+            response = build_response(response, tag)
             #print(f"Response: {response}")
             await websocket.send(response.encode())
             #for login sequence
@@ -171,7 +164,7 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
          
             return function #returns function name back incase its needed
         
-    except websockets.exceptions.ConnectionClosed:
+    except ConnectionClosed:
         print("crh->websocket.excpection lost connection")
         return "Client closed"
 
@@ -186,7 +179,7 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
 async def send_to_user(websocket, loop, message, tag, timeout):
     """Sends a message to the client over the WebSocket connection."""
     try:
-        response = create_reponse(message, tag)
+        response = build_response(message, tag)
         await websocket.send(response.encode())
         return True
 
@@ -232,14 +225,14 @@ async def create_user(user_data, token): #userdata must be sent from the client 
         user = await db_get_user_profile(username)
         if not user: #checks if user is registered, if not registered create user
             """User data that has to be included when created, dont remove any of it but you can add"""
-            profile = {}
-            profile["username"] = username 
-            profile["password"] = hashed_password
-            profile["id"] = utils.gen_user_id()
-            profile["permission_level"] = "basic"
-            profile["security_mode"] = "normal"
-            ordered_profile = json_to_arr_ordered(profile, ("username", "password", "id", "permission_level", "security_mode"))
-            insert_result = await db_add_user_profile(ordered_profile) # persist before returning success
+            profile: DatabaseUser = {
+                "username": username,
+                "password": hashed_password,
+                "id": utils.gen_user_id(),
+                "permission_level": "basic",
+                "security_mode": "normal",
+            }
+            insert_result = await db_add_user_profile(user_insert_values(profile))
             if not insert_result:
                 return False
             update_users_count() #this updates user count to make sure next generated id is unique
@@ -266,75 +259,46 @@ async def client_handler(websocket, path=None):
     """
     print(f"New WebSocket connection from {websocket.remote_address}, path: {path}")
     loop = asyncio.get_running_loop()
-    timeout = 30
-    if not hasattr(utils, 'generate_token'):
-        raise ImportError(name='generate_token', msg="The 'generate_token' function is not available in 'utils'. Please check the import and initialization of 'utils'.")
     token = utils.generate_token()
-    success = False
-    sent_token = await send_to_user(websocket, loop, token, "join_protocol", 5)
-    attempts = 3
-    if sent_token:
-        while attempts >= 0: #gives user 3 chances to login
-            attempts -= 1
+    username = None
+    try:
+        if await send_to_user(websocket, loop, token, "join_protocol", 5) is not True:
+            return
+        attempts = 3
+        while attempts >= 0:
             success = await login(websocket, loop)
             if success == "ignore":
-                attempts += 1
-
-            if success and success != "ignore":
+                continue
+            if success:
                 break
-    else:
-        print("Did not send client token")
+            attempts -= 1
+        else:
+            return
 
-    if not success:
-        print("Login failed")
-        await safe_client_disconnect(websocket, loop, None, token)
-        return
-    # If the token is valid, enter the main loop
-    client_is_connected = True 
-    profile = get_user_profile(token) #fethes profile so the handler knows which user to pull from
-    if profile:
+        profile = get_user_profile(token)
+        if not profile or profile["socket"] is not websocket:
+            return
         username = profile["name"]
         add_user(username, websocket)
-    else:
-        await safe_client_disconnect(websocket, loop, None, token)
-        return
-    buffer_attemps = 3
-   
-    sleep_interval = 0.1  # initial sleep interval
-    while client_is_connected: #mainloop just makes sure the client health is safe and the recieve handler is called
-        start_time = time.time()
-        if profile and token:
-            crh = await client_recieve_handler(websocket, loop, recieve_timeout)
-            if crh == "Client closed":
-                buffer_attemps -= 1
-            else:
-                buffer_attemps = 3
-                
-            if buffer_attemps <= 0:
-                client_is_connected = False
-                await safe_client_disconnect(websocket, loop, username, token)
-                print(f"Disconnecting {username}")
+        sleep_interval = 0.1
+        while True:
+            start_time = time.time()
+            action = await client_recieve_handler(websocket, loop, recieve_timeout)
+            if action == "Client closed" or time.time() - profile["heartbeat"] >= timeout:
+                break
+            elapsed_time = time.time() - start_time
+            sleep_interval = max(0.01, min(0.1, sleep_interval * (1.1 if elapsed_time < sleep_interval else 0.9)))
+            await asyncio.sleep(sleep_interval)
+    finally:
+        await safe_client_disconnect(websocket, loop, username, token)
 
-            if time.time() - profile["heartbeat"] >= timeout:
-                print(f"Client: {profile['name']} timed out waiting for a ping")
-                client_is_connected = False
-                await safe_client_disconnect(websocket, loop, username, token)  
-        else:
-            print("Disconnected server to client, unrecognized session key or token")
-            client_is_connected = False
-            await safe_client_disconnect(websocket, loop, username, token)
 
-        elapsed_time = time.time() - start_time
-        sleep_interval = max(0.01, min(0.1, sleep_interval * (1.1 if elapsed_time < sleep_interval else 0.9)))
-        await asyncio.sleep(sleep_interval)  # dynamically adjusted sleep interva
+async def run_server() -> None:
+    """Close the listener and finish connection handlers before releasing the pool."""
+    async with websockets.serve(client_handler, HOST, PORT, ping_interval=None) as server:
+        print(f"WebSocket Server running on ws://{HOST}:{PORT}")
+        await server.wait_closed()
 
-async def run_server():
-    """Starts the WebSocket server on a unique port."""
-    port = PORT 
-    server = await websockets.serve(client_handler, HOST, port, ping_interval=None, )
-    print(f"WebSocket Server running on ws://{HOST}:{port} ")
-    
-    await server.wait_closed()  # Keeps the server running
 
 async def main() -> None:
     """Start serving only after the configured PostgreSQL pool is ready."""

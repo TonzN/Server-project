@@ -1,8 +1,15 @@
+import json
+import os
+import time
+
 from auth_context import authenticated, UserContext
-from loads import *
-from database_manager import *
-from group_manager import *
-from server_utils import *
+from data_contracts import OnlineResponse, RoomJoined
+from database_manager import get_all_online_users, get_user, get_user_json_profile
+from group_manager import (create_2user_room, get_2user_room_id, get_group,
+                           leave_2user_room, switch2_user_room)
+from loads import config, config_path
+from server_utils import get_user_profile
+
 
 def kill_server(msg, token):
     """This function doesnt exist :)"""
@@ -13,7 +20,6 @@ def kill_server(msg, token):
         userfile = get_user_json_profile(username)
         if userfile["permission_level"] == "admin":
             print(f"User {username}#{id} killed the server!!")
-            print(msg)
             os._exit(0)
         else:
             return "kill_server->Not high enough access level"
@@ -23,16 +29,8 @@ def kill_server(msg, token):
 def show_online_users(msg, token, *, auth_user: UserContext):
     """Returns a list of all online users
        return: {"data": users, "signal": signal}"""
-    payload = auth_user.session
-    signal = msg
-    if payload:
-        users = {"data": []}
-        online_users = get_all_online_users()
-        for user in online_users:
-            users["data"].append(user)
-        return {"data": users, "signal": signal}
-    else:
-        return "show_online_users->invalid token"
+    return OnlineResponse(data={"data": list(get_all_online_users())}, signal=msg)
+
 
 def update_users_count(amount = 1):
     """Updates the user count in the config file"""
@@ -127,10 +125,7 @@ def join_room(receiving_username, token, *, auth_user: UserContext):
             f"(room {room_id})"
         )
 
-        return {
-            "status": "success",
-            "room_id": room_id
-        }
+        return RoomJoined(status="success", room_id=room_id)
 
     except Exception as e:
         print(f"join_room->Error: {e}")
@@ -215,5 +210,5 @@ def ping(msg, token=None, *, auth_user: UserContext): #updates users heartbeat t
             #else:
               #  print(f"missing token | user: {user}\n")
         except Exception as e:
-            print(f"Error pinging user: {e}\nuser: {user}")
+            print(f"Error pinging user: {type(e).__name__}")
             return False

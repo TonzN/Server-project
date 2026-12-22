@@ -6,7 +6,8 @@ the WebSocket wire format. All emitted payloads preserve Server 3 shapes.
 from __future__ import annotations
 
 import json
-from typing import Any, TypedDict
+from datetime import datetime
+from typing import Any, Iterable, Literal, Mapping, TypedDict
 
 
 class DatabaseUser(TypedDict):
@@ -33,7 +34,7 @@ class DirectRoom(TypedDict):
 
 
 class RequestPacket(TypedDict):
-    v: int
+    v: Literal[1]
     action: str
     data: Any
     tag: str
@@ -42,6 +43,58 @@ class RequestPacket(TypedDict):
 
 class ResponseEnvelope(TypedDict):
     data: list[Any]
+
+
+class ChatPayload(TypedDict):
+    user: str
+    message: str | list[dict[str, Any]]
+    signal: Literal["chat"]
+
+
+class MessageInsert(TypedDict):
+    sender: str
+    receiver: str
+    message: str
+
+
+class OnlineUsers(TypedDict):
+    data: list[str]
+
+
+class OnlineResponse(TypedDict):
+    data: OnlineUsers
+    signal: Any
+
+
+class GroupMember(TypedDict):
+    name: str
+
+
+class RoomJoined(TypedDict):
+    status: Literal["success"]
+    room_id: str
+
+
+def user_insert_values(user: DatabaseUser) -> list[str]:
+    """Return users INSERT parameters in the existing SQL column order."""
+    return [user["username"], user["password"], user["id"],
+            user["permission_level"], user["security_mode"]]
+
+
+def build_chat(user: str, message: str | list[dict[str, Any]]) -> ChatPayload:
+    """Construct the inner payload shared by push and history responses."""
+    return {"user": user, "message": message, "signal": "chat"}
+
+
+def build_history(user: str, rows: Iterable[Mapping[str, Any]]) -> ChatPayload:
+    """Copy ordered database records, converting timestamps without mutating the rows."""
+    messages = []
+    for row in rows:
+        record = dict(row)
+        if isinstance(record.get("timestamp"), datetime):
+            record["timestamp"] = record["timestamp"].isoformat()
+        messages.append(record)
+    return build_chat(user, messages)
 
 
 def build_session_profile(database_user: DatabaseUser, socket: Any, now: float) -> SessionProfile:
@@ -60,6 +113,9 @@ def build_session_profile(database_user: DatabaseUser, socket: Any, now: float) 
     }
 
 
-def build_response(data: Any, tag: str) -> str:
+def build_response(data: Any, tag: str, *, group_push: bool = False) -> str:
     """Preserve the legacy JSON envelope and terminating newline exactly."""
-    return json.dumps({"data": [data, tag]}) + "\n"
+    envelope: ResponseEnvelope = {"data": [data, tag]}
+    if group_push:
+        return json.dumps({**envelope, "signals": "chat"}) + "\n"
+    return json.dumps(envelope) + "\n"

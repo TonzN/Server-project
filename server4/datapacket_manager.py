@@ -1,25 +1,11 @@
+"""Validate incoming WebSocket requests before dispatch."""
+import json
 from typing import Any, Literal
-from pydantic import BaseModel, Field    # v2
-from typing import Callable, Any
-from dataclasses import dataclass
-from loads import json
 
-"""Schema for the server3 module 
-   This module contains the data classes and models used in the server3 module.
-   It includes the Packet class, which is used to represent packets of data sent
-   between the server and clients, and the Task class, which is used to represent
-   tasks that can be executed by worker threads.
-"""
+from pydantic import BaseModel, Field
 
+from data_contracts import RequestPacket
 
-@dataclass
-class Task:
-    func: Callable[..., Any]
-    args: tuple
-    kwargs: dict
-    result: Any = None
-    error: Exception | None = None
-    status: str = "pending"
 
 class Packet(BaseModel):
     """Packet schema for server communication.
@@ -34,14 +20,11 @@ class Packet(BaseModel):
     tag: str = Field(..., description="Tag for the packet")
     token: str | None = Field(None, description="Token for authentication")
 
-class ResponsePacket(BaseModel):
-    v: Literal[1] = 1
-    data: list[Any] = Field(..., description="Data to be sent, 0: data, 1: tag")
 
-
-def validate_packet(data, packet_type) -> Packet:
+def validate_packet(data: str | bytes, packet_type: type[Packet]) -> Packet | Literal[False]:
+    """Validate JSON text or bytes and keep the legacy False result on invalid input."""
     try:
-        return Packet(**json.loads(data.strip()))
-    except Exception as e:
-        print(f"validate_packet->Error validating packet: {e}")
+        fields: RequestPacket = json.loads(data.strip())
+        return Packet(**fields)
+    except (TypeError, ValueError):
         return False

@@ -1,5 +1,6 @@
 """Offline checks for Server 4. Run unittest discovery from the repository root."""
 import asyncio
+import inspect
 import json
 import sys
 import unittest
@@ -9,8 +10,10 @@ from unittest.mock import AsyncMock, Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server4"))
 
 import server_manager as server
+import database_manager as db
+import message_manager as messages
 import group_manager as groups
-from data_contracts import build_session_profile
+from data_contracts import RequestPacket, build_session_profile
 from request_manager import join_group_chat, leave_group_chat, ping
 from security_manager import get_permission_level
 
@@ -108,3 +111,82 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(OSError):
                 await server.main()
         pool.close.assert_awaited_once()
+
+
+class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
+    def test_registered_contracts(self) -> None:
+        """Ensure every configured action exists and both routing maps match the handlers."""
+        self.assertEqual(set(server.dp.Packet.model_fields), set(RequestPacket.__annotations__))
+        declared = server.async_function_keys | server.message_function_keys
+        for mapping in (server.async_function_keys, server.message_function_keys):
+            for action, name in mapping.items():
+                self.assertEqual(server.func_keys[action], name)
+        for action, name in server.func_keys.items():
+            with self.subTest(action=action):
+                handler = getattr(server, name)
+                self.assertTrue(callable(handler))
+                self.assertEqual(inspect.iscoroutinefunction(handler), action in declared)
+
+    async def test_token_errors(self) -> None:
+        """Keep the token gates and handler-specific denials for invalid identities."""
+        self.assertEqual(await server.dispatch_action("get_id", [], None),
+                         "WARNING: Missing token, please login again")
+        self.assertEqual(await server.dispatch_action("get_id", [], "bad"), "Unverfied token")
+        self.assertEqual(await server.dispatch_action("pull_chat_history", ["global"], None),
+                         "pull_group_chat_history->invalid token")
+
+    async def test_orphaned_group_recipient(self) -> None:
+        """An offline member cannot prevent delivery or storage for the remaining users."""
+        group = groups.GroupChat("global")
+        for name in ("gone", "ada", "bob"):
+            group.add_user({"name": name})
+        receiver = AsyncMock()
+        session = {"name": "ada", "subscribed_room": "global"}
+        with patch.dict(groups._groups, {"global": group}), \
+             patch.dict(db._online_users, {"bob": receiver}, clear=True), \
+             patch("auth_context.get_user_profile", return_value=session), \
+             patch.object(messages, "db_add_message") as insert:
+            result = await messages.message_group(["global", "hello"], "token")
+        self.assertEqual(result, "Sent message to global")
+        self.assertNotIn("gone", group.users)
+        receiver.send.assert_awaited_once()
+        self.assertEqual(json.loads(receiver.send.await_args.args[0])["signals"], "chat")
+        insert.assert_awaited_once_with(["ada", "global", "hello"])
+
+    async def test_dm_send_failure(self) -> None:
+        """A failed DM send must not write history."""
+        receiver = AsyncMock()
+        receiver.send.side_effect = asyncio.TimeoutError()
+        session = {"name": "ada", "subscribed_room": "dm"}
+        room = {"users": ["ada", "bob"], "active_users": {"ada", "bob"}}
+        with patch.dict(groups._rooms, {"dm": room}), \
+             patch.dict(db._online_users, {"bob": receiver}), \
+             patch("auth_context.get_user_profile", return_value=session), \
+             patch.object(messages, "db_add_message") as insert:
+            result = await messages.message_user(["bob", "hello"], "token")
+        self.assertEqual(result, "message_user->Did not send message")
+        insert.assert_not_awaited()
+
+    async def test_cleanup_before_file_failure(self) -> None:
+        """A failed legacy write cannot strand a session, group, invite or empty DM."""
+        socket = AsyncMock()
+        profile = build_session_profile({"username": "ada", "id": "01"}, socket, 0)
+        group = groups.GroupChat("global")
+        group.add_user({"name": "ada"})
+        with patch.dict(db._online_users, {"ada": socket}), \
+             patch.dict(db._user_profiles, {"key": profile}), \
+             patch.dict(groups._groups, {"global": group}), \
+             patch.dict(groups._room_invites, {"ada": {}}), \
+             patch.dict(groups._rooms, clear=True), patch.dict(groups._user_room2, clear=True), \
+             patch.object(server.utils, "invalidate_token"), \
+             patch.object(server, "update_users_json_file", side_effect=OSError):
+            groups.create_2user_room("ada", "bob")
+            with self.assertRaises(OSError):
+                await server.safe_client_disconnect(socket, None, "ada", "expired")
+            self.assertFalse(groups._rooms)
+            self.assertFalse(groups._user_room2)
+            self.assertFalse(group.users)
+            self.assertIsNone(groups.get_room_invite("ada"))
+            self.assertIsNone(db.get_user("ada"))
+            self.assertFalse(db.get_profile("key"))
+            socket.close.assert_awaited_once()

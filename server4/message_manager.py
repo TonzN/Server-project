@@ -1,10 +1,16 @@
+import asyncio
+
+from websockets.exceptions import ConnectionClosed
+
 from auth_context import authenticated, UserContext
-from loads import *
-from database_manager import *
-from server_utils import *
+from data_contracts import (ChatPayload, MessageInsert, SessionProfile, build_chat,
+                            build_history, build_response)
+from database_manager import (db_add_message, db_find_user_profile, db_get_all_messages_from,
+                              db_get_all_messages_from_group, db_get_messages_from_user_to,
+                              get_user)
 import group_manager as gm
 from group_manager import get_group
-from datetime import datetime
+
 
 #----------------requests-----------------
 """Expected incoming data format:
@@ -16,7 +22,7 @@ from datetime import datetime
 async def message_user(data, token, *, auth_user: UserContext):
     """Send a message to a user.
        \nThe data should be in the format: [username, message]
-       \n Only sends to users in the same room, if user is not it will still store the message in the database for later retrieval"""
+       \n Only deliver and store when the recipient is active in the same room."""
     """Returns a message indicating whether the message was sent successfully or not."""
     try:
         profile = auth_user.session
@@ -42,14 +48,14 @@ async def message_user(data, token, *, auth_user: UserContext):
                 return f"{recieving_username} is not online"
             
             if recieving_client_socket:
-                response = json.dumps({"data": [{"user": sending_username, "message": msg, "signal": "chat"}, "chat"]}) + "\n"
+                response = build_response(build_chat(sending_username, msg), "chat")
             else:
                 return f"{recieving_username} is not in the room"
             
             await recieving_client_socket.send(response.encode()) #to send other users messages you need their socket
 
             try:
-               await logg_message(profile, recieving_username, msg) # log the message even if the user is not online or in the same room
+               await logg_message(profile, recieving_username, msg)
             except Exception as e:
                 print(f"message_user->could not log message {e}")
                 return "message_user->Did not log message"
@@ -77,14 +83,21 @@ async def message_group(data, token, *, auth_user: UserContext):
             room_id = profile["subscribed_room"]
             group = get_group(group)
             if group and room_id == group.name:
-                online_users = group.users
-                for user in online_users:
-                    if user != profile["name"]:
-                        client_socket = get_user(user)
-                        response = json.dumps({"data": [{"user": "[global]"+profile["name"], "message": msg, "signal": "chat"}, "chat", ],  "signals": "chat"}) + "\n"
-                        await client_socket.send(response.encode()) #to send other users messages you need their socket
-                print(f"message_group->Sent message from {user} in group {group.name}")
-                await group_logg_message(profile, group.name, msg)
+                payload = build_chat("[global]" + profile["name"], msg)
+                response = build_response(payload, "chat", group_push=True).encode()
+                for user, member in tuple(group.users.items()):
+                    if user == profile["name"] or group.find_user(user) is not member:
+                        continue
+                    client_socket = get_user(user)
+                    if client_socket is None:
+                        group.remove_user(user)
+                        continue
+                    try:
+                        await client_socket.send(response)
+                    except ConnectionClosed:
+                        if group.find_user(user) is member:
+                            group.remove_user(user)
+                await logg_message(profile, group.name, msg)
                 return f"Sent message to {group.name}"
             else:
                 return f"message_group->invalid group | {room_id} or {group.name if group else 'None'}"
@@ -101,85 +114,54 @@ async def message_group(data, token, *, auth_user: UserContext):
     
 #---------------------mix----------------------------
 @authenticated(denied="pull_all_chat_history->invalid token")
-async def pull_all_chat_history(data, token, *, auth_user: UserContext):
-    """Pull all chat history from the database.
-       \nThe data should be in the format: [group]"""
-    """Returns a message indicating whether the message was sent successfully or not."""
+async def pull_all_chat_history(data: object, token: str, *, auth_user: UserContext) -> ChatPayload | str:
+    """Read global history for the legacy action, retaining the requesting user's label."""
+    try:
+        rows = await db_get_all_messages_from("global")
+        return build_history(auth_user.username, rows)
+    except Exception:
+        return "pull_all_chat_history->Did not send request"
+
+
+@authenticated(denied="pull_group_chat_history->invalid token")
+async def pull_group_chat_history(data: object, token: str, *, auth_user: UserContext) -> ChatPayload | str:
+    """Read [group] for a current member. Return ordered chat data or a denial without writes."""
+    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], str) or not data[0]:
+        return "pull_group_chat_history->invalid data"
+
+    name = data[0]
+    group = get_group(name)
+    if (not group or auth_user.session.get("subscribed_room") != name
+            or not group.find_user(auth_user.username)):
+        return "pull_group_chat_history->not in group"
 
     try:
-        profile = auth_user.session
-        if profile:
-            group = "global"
-            chat_history = await db_get_all_messages_from(group)
-            return {"user": profile["name"], "message": [serialize_record(record) for record in chat_history], "signal": "chat"} 
-        else:
-            return "pull_all_chat_history->invalid token"
-        
-    except asyncio.TimeoutError:    
-        print("Socket timout, could not send or recieve in time")
-        return "pull_all_chat_history->Did not send request"
-    except Exception as e:  
-        print(f"pull_all_chat_history->could not recieve or send back to client or error with provided data {e}")
-        return "pull_all_chat_history->Did not send request"
+        # A DM and a group share the receiver column. Never return ambiguous history.
+        if await db_find_user_profile(name) is not False:
+            return "pull_group_chat_history->Did not send request"
+        rows = await db_get_all_messages_from_group(name)
+        return build_history(name, rows)
+    except Exception:
+        return "pull_group_chat_history->Did not send request"
 
-def serialize_record(record):
-    """Convert a record to a dictionary and format the timestamp."""
-    r = dict(record)
-    if isinstance(r.get("timestamp"), datetime):
-        r["timestamp"] = r["timestamp"].isoformat()  # or str(r["timestamp"])
-    return r
 
 @authenticated(denied="pull_user_chat_history_to_user->invalid token")
-async def pull_user_chat_history_to_user(data, token, *, auth_user: UserContext):
-    """Pull chat history from a user to another user.
-       \nThe data should be in the format: [username]"""
-    """Returns a message indicating whether the message was sent successfully or not."""
-
+async def pull_user_chat_history_to_user(data: list[str], token: str, *,
+                                         auth_user: UserContext) -> ChatPayload | str:
+    """Read both directions of the authenticated user's conversation with data[0]."""
     try:
-        profile = auth_user.session
-        sender = profile["name"]
-        if profile:
-            username = data[0]
-            user = await db_find_user_profile(username)
-            if not user:
-                return f"{user} is not online"
-       
-            chat_history = await db_get_messages_from_user_to(sender, username)
-
-            return {"user": username, "message": [serialize_record(record) for record in chat_history], "signal": "chat"}
-        else:
-            return "pull_user_chat_history_to_user->invalid token"
-    
-    except asyncio.TimeoutError:
-        print("Socket timout, could not send or recieve in time")
+        username = data[0]
+        user = await db_find_user_profile(username)
+        if not user:
+            return f"{user} is not online"
+        rows = await db_get_messages_from_user_to(auth_user.username, username)
+        return build_history(username, rows)
+    except Exception:
         return "pull_user_chat_history_to_user->Did not send request"
-    
-    except Exception as e:
-        print(f"pull_user_chat_history_to_user->could not recieve or send back to client or error with provided data {e}")
-        return "pull_user_chat_history_to_user->Did not send request"
-    
 
-#----------logic-------------------
-async def logg_message(profile, target_user, msg):
-    """Log a message to the database.
-       \nThe data should be in the format: [username, message]"""
-    try:
-        if profile and target_user and msg:
-            #format: sender, receiver, message
-            log = [profile["name"], target_user, msg]
-            await db_add_message(log)
-    except Exception as e:
-        print(f"Could not log message {e}")
-        return False
-    
-async def group_logg_message(profile, group, msg):
-    """Log a message to the database.
-       \nThe data should be in the format: [group, message]"""
-    try:
-        if profile and group and msg:
-            #format: sender, receiver, message
-            log = [profile["name"], group, msg]
-            await db_add_message(log)
-    except Exception as e:
-        print(f"Could not log message {e}")
-        return False
+
+async def logg_message(profile: SessionProfile, target_user: str, msg: str) -> None:
+    """After delivery, insert the existing sender, receiver and message values for DM or group."""
+    if profile and target_user and msg:
+        row = MessageInsert(sender=profile["name"], receiver=target_user, message=msg)
+        await db_add_message([row["sender"], row["receiver"], row["message"]])

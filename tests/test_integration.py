@@ -1,4 +1,5 @@
 """Exercise real database operations and loopback WebSockets on isolated Ubuntu fixtures."""
+import ast
 import asyncio
 from contextlib import redirect_stdout
 import io
@@ -68,6 +69,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             item.start()
             self.addCleanup(item.stop)
         listener = await websockets.serve(server.client_handler, "127.0.0.1", 0)
+        self.listener = listener
         self.addAsyncCleanup(listener.wait_closed)
         self.addCleanup(listener.close)
         self.url = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}"
@@ -103,6 +105,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         """Log in from a seeded account independently of registration."""
         await db.db_add_user_profile([name, server.utils.hash_password("fixture-only"),
                                       name, "basic", "normal"])
+        return await self.sign_in(name)
+
+    async def sign_in(self, name: str) -> tuple:
+        """Connect a new socket to an existing fixture account."""
         client = await self.connect()
         data = {"username": name, "password": "fixture-only"}
         self.assertEqual(await self.call(client, "veus", data), "1")
@@ -170,6 +176,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dm, [{"user": "ada", "message": "b", "signal": "chat"}, "chat"])
         history = await db.db_get_messages_from_user_to("bob", "ada")
         self.assertEqual([r["message"] for r in history], ["b"])
+        dm_history = ast.literal_eval(await self.call(ada, "pull_user_chat_history_to_user", ["bob"]))
+        self.assertEqual(dm_history["user"], "bob")
+        self.assertEqual([r["message"] for r in dm_history["message"]], ["b"])
         for client in (ada, bob):
             self.assertEqual(await self.call(client, "join_group_chat", ["global"]), "join_group_chat->success")
         self.assertEqual(await self.call(bob, "message_group", ["global", "c"]), "Sent message to global")
@@ -177,3 +186,119 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(push, [{"user": "[global]bob", "message": "c", "signal": "chat"}, "chat"])
         rows = await db.db_get_messages_from_user_to("bob", "global")
         self.assertEqual([r["message"] for r in rows], ["c"])
+        legacy = ast.literal_eval(await self.call(ada, "pull_all_chat_history", []))
+        self.assertEqual(legacy["user"], "ada")
+        self.assertEqual([r["message"] for r in legacy["message"]], ["c"])
+
+    async def test_get_id(self) -> None:
+        """The authenticated account determines the ID even with unrelated input."""
+        client = await self.register("ada")
+        self.assertEqual(await self.call(client, "get_id", ["bob"]), "#00001")
+
+    async def test_group_history(self) -> None:
+        """Only joined group history is visible, ordered by time then message ID."""
+        client = await self.existing_user("ada")
+        action = "pull_chat_history"
+        denied = "pull_group_chat_history->not in group"
+        self.assertEqual(await self.call(client, action, ["global"]), denied)
+        await self.call(client, "join_group_chat", ["global"])
+        self.assertEqual(await self.call(client, action, []), "pull_group_chat_history->invalid data")
+        self.assertEqual(await self.call(client, action, ["bob"]), denied)
+        empty = ast.literal_eval(await self.call(client, action, ["global"]))
+        self.assertEqual(empty, {"user": "global", "message": [], "signal": "chat"})
+        await self.pool.execute("""
+            INSERT INTO messages (sender, receiver, message, timestamp) VALUES
+            ('ada', 'global', 'second', '2026-01-02T00:00:00Z'),
+            ('ada', 'bob', 'private', '2026-01-01T00:00:00Z'),
+            ('bob', 'global', 'first', '2026-01-01T00:00:00Z'),
+            ('ada', 'global', 'third', '2026-01-02T00:00:00Z')
+        """)
+        history = ast.literal_eval(await self.call(client, action, ["global"]))
+        self.assertEqual([row["message"] for row in history["message"]], ["first", "second", "third"])
+        self.assertIn("T", history["message"][0]["timestamp"])
+        await self.call(client, "leave_group_chat", "global")
+        self.assertEqual(await self.call(client, action, ["global"]), denied)
+
+    async def test_global_reconnect(self) -> None:
+        """A disconnected member cannot block delivery or rejoining with a new socket."""
+        ada = await self.existing_user("ada")
+        bob = await self.existing_user("bob")
+        join = "join_group_chat"
+        for client in (ada, bob):
+            self.assertEqual(await self.call(client, join, ["global"]), "join_group_chat->success")
+        await ada[0].close()
+        for _ in range(50):
+            if not db.get_user("ada"):
+                break
+            await asyncio.sleep(0.05)
+        self.assertNotIn("ada", groups.get_group("global").users)
+        self.assertIsNone(groups.get_room_invite("ada"))
+        self.assertEqual(await self.call(bob, "message_group", ["global", "one"]), "Sent message to global")
+        ada = await self.sign_in("ada")
+        self.assertEqual(await self.call(ada, join, ["global"]), "join_group_chat->success")
+        self.assertEqual(await self.call(bob, "message_group", ["global", "two"]), "Sent message to global")
+        push = json.loads(await asyncio.wait_for(ada[0].recv(), 3))["data"]
+        self.assertEqual(push[0]["message"], "two")
+        for client, peer in ((ada, "bob"), (bob, "ada")):
+            self.assertIn("success", await self.call(client, "join_room", [peer]))
+        self.assertFalse(groups.get_group("global").users)
+        await ada[0].close()
+        for _ in range(50):
+            if not db.get_user("ada"):
+                break
+            await asyncio.sleep(0.05)
+        room = groups.get_2user_room(groups.get_2user_room_id("ada", "bob"))
+        self.assertEqual(room["active_users"], {"bob"})
+
+    async def test_aborted_disconnect_and_delayed_cleanup(self) -> None:
+        """Recover even when a transport abort bypasses the entire disconnect callback."""
+        ada = await self.existing_user("ada")
+        await self.call(ada, "join_group_chat", ["global"])
+        old_socket = db.get_user("ada")
+        with patch.object(server, "safe_client_disconnect") as missed:
+            ada[0].transport.abort()
+            await asyncio.wait_for(old_socket.wait_closed(), 3)
+            for _ in range(50):
+                if missed.await_count:
+                    break
+                await asyncio.sleep(0.05)
+            missed.assert_awaited_once()
+        self.assertIn("ada", groups.get_group("global").users)
+        fresh = await self.sign_in("ada")
+        self.assertFalse(server.utils.get_user_profile(ada[1]))
+        self.assertEqual(await self.call(fresh, "join_group_chat", ["global"]), "join_group_chat->success")
+        await server.safe_client_disconnect(old_socket, asyncio.get_running_loop(), "ada", ada[1])
+        self.assertIn("ada", groups.get_group("global").users)
+        self.assertEqual(await self.call(fresh, "message_group", ["global", "hello"]), "Sent message to global")
+
+    async def test_listener_shutdown(self) -> None:
+        """Stop a live listener and wait for all session and room cleanup."""
+        ada = await self.existing_user("ada")
+        await self.call(ada, "join_group_chat", ["global"])
+        self.listener.close()
+        await asyncio.wait_for(self.listener.wait_closed(), 5)
+        self.assertFalse(groups.get_group("global").users)
+        self.assertFalse(groups._room_invites)
+        self.assertFalse(db.get_all_online_users())
+        self.assertFalse(db._user_profiles)
+
+    async def test_history_name_collision(self) -> None:
+        """A matching username makes the receiver ambiguous and must deny group history."""
+        ada = await self.existing_user("ada")
+        await self.call(ada, "join_group_chat", ["global"])
+        await db.db_add_user_profile(["global", "dummy", "02", "basic", "normal"])
+        await db.db_add_message(["ada", "global", "fixture"])
+        self.assertEqual(await self.call(ada, "pull_chat_history", ["global"]),
+                         "pull_group_chat_history->Did not send request")
+
+    async def test_duplicate_login_keeps_current_member(self) -> None:
+        """Reject a second live connection without clearing the first membership."""
+        ada = await self.existing_user("ada")
+        await self.call(ada, "join_group_chat", ["global"])
+        other = await self.connect()
+        credentials = {"username": "ada", "password": "fixture-only"}
+        self.assertEqual(await self.call(other, "veus", credentials), "1")
+        self.assertEqual(await self.call(other, "set_user", credentials), "False")
+        await other[0].close()
+        self.assertIn("ada", groups.get_group("global").users)
+        self.assertEqual(await self.call(ada, "ping", "ping"), "pong")

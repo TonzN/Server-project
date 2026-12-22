@@ -21,8 +21,9 @@ Make new code predictable without changing the externally visible protocol.
 6. Never put a live WebSocket into a network response or persistent row.
 7. Obtain the authenticated username from the server-side session profile,
    **not** an untrusted `data.sender`.
-8. Prefer `async def` for I/O and always `await` coroutines; verify how
-   `async_function_keys` dispatches before changing any handler.
+8. Keep in-memory operations synchronous. Await asynchronous I/O. Check
+   `async_function_keys` and `message_function_keys` together when registering
+   a handler. Dispatch resolves the returned value before serialization.
 9. Parameterize SQL values. Identifiers require explicit validation/allowlists.
 10. Changes to wire structure, existing action semantics, error strings,
     login sequence or room delivery order require approval plus regression tests.

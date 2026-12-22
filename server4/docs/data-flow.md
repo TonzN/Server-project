@@ -50,6 +50,7 @@ original tag.
 - `message_manager`: message delivery and chat history.
 - `server_manager`: transport, handshake and action dispatch.
 
-The dispatcher keeps its existing sync/async action mapping and string
-conversion; do **not** assume every declared async function is correctly
-registered. See compatibility notes.
+`dispatch_action` calls the handler once, awaits an awaitable result, then
+converts the result to a string. The message category still delegates
+missing-token denials to the handler. Other actions retain the shared
+missing-token warning. Tests check both maps against the loaded handlers.
