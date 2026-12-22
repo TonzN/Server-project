@@ -41,7 +41,7 @@ Use Python 3.10 or newer. In Windows PowerShell run
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe tests/server4_report.py
 ```
 
 On Ubuntu use python3 to create the environment and .venv/bin/python for
@@ -53,7 +53,7 @@ Run `python run_server.py --test` from Windows, even while the server is running
 On Ubuntu with PostgreSQL binaries under /usr/lib/postgresql, run as a non-root user:
 
 ```bash
-SERVER4_INTEGRATION=1 python -m unittest discover -s tests -v -b
+SERVER4_INTEGRATION=1 python tests/server4_report.py
 ```
 
 Tests start a disposable PostgreSQL cluster with a private Unix socket and

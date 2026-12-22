@@ -25,4 +25,4 @@ jobs:
       - name: Run offline and isolated PostgreSQL and WebSocket tests
         env:
           SERVER4_INTEGRATION: "1"
-        run: python -m unittest discover -s tests -v -b
+        run: python tests/server4_report.py

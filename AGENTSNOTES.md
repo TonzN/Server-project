@@ -19,6 +19,7 @@ incremental changes and prior approval for architecture decisions.
   the configured pool. Importing server_manager no longer starts a listener.
 - `python run_server.py --test` runs local code on Ubuntu using a temporary
   PostgreSQL cluster and loopback clients. GitHub Actions runs the same suite.
+  Grouped test output lives in tests/server4_report.py.
   See [Norwegian workflow guide](ARBEIDSFLYT.md) for manual checks.
 - `python run_server.py` tests, replaces ~/Server-project-dev/server4 and
   launches via SSH. Preserve remote users.json and user_count. The running

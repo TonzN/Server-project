@@ -46,7 +46,7 @@ def main() -> None:
     if not (stage / "tests/test_integration.py").is_file():
         raise SystemExit("Missing integration tests")
     env = dict(os.environ, SERVER4_INTEGRATION="1", PYTHONDONTWRITEBYTECODE="1")
-    result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v", "-b"],
+    result = subprocess.run([sys.executable, "tests/server4_report.py"],
                             env=env, timeout=120)
     if result.returncode:
         raise SystemExit(result.returncode)

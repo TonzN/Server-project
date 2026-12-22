@@ -22,7 +22,7 @@ import group_manager as groups
 import request_manager as requests
 
 
-@unittest.skipUnless(os.getenv("SERVER4_INTEGRATION") == "1", "Use python run_server.py --test")
+@unittest.skipUnless(os.getenv("SERVER4_INTEGRATION") == "1", "Kjør python run_server.py --test for å ta med integrasjonstestene.")
 class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls) -> None:

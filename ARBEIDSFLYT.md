@@ -14,7 +14,7 @@ endringer, sjekk `git diff` før du fortsetter.
 
 | Jeg vil | Kjør i PowerShell | Hva skjer på Ubuntu? |
 | --- | --- | --- |
-| Teste en liten endring raskt | `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` | Ingenting. Testene som krever Ubuntu hoppes over. |
+| Teste en liten endring raskt | `.\.venv\Scripts\python.exe tests/server4_report.py` | Ingenting. Testene som krever Ubuntu hoppes over. |
 | Teste alt, inkludert database og innlogging | `python run_server.py --test` | Tester en midlertidig kopi. Den installerte serveren kan kjøre samtidig. |
 | Sjekke SSH og installerte Python-moduler | `python run_server.py --check` | Leser installert kode. Sjekker verken nye lokale endringer, database eller om serveren kjører. |
 | Prøve de siste endringene med egen klient | `python run_server.py` | Tester, installerer og starter Server 4 i terminalen. Stopp forrige instans først. |
@@ -57,9 +57,20 @@ gruppechat og lagring. Testkontoene og databasen fjernes etter kjøringen.
 Testene bruker et forenklet databaseskjema. De sjekker ikke den faktiske
 databasen eller klientappen din.
 
-- `OK` betyr at testene besto. Se også etter `skipped`, som er normalt ved lokal kjøring på Windows.
-- `FAIL` betyr at resultatet avvek fra forventningen. `ERROR` betyr at testen stoppet med en feil.
-- Ved feil, finn testnavnet og siste linje i feilmeldingen, rett koden lokalt og kjør samme kommando igjen.
+### Slik leser du rapporten
+
+Hver seksjon viser antall beståtte tester av antall kjørte, for eksempel
+`Chatrom og ny tilkobling   6/6`. Tiden til høyre gjelder én test. Totalen
+inkluderer også oppsett og opprydding av databasen.
+
+- `[OK]` betyr at testen besto. På Windows oppsummeres integrasjonstestene
+  under «Hoppet over». Kjør `python run_server.py --test` for å ta dem med.
+- `[FEIL]` står først i sin seksjon. Finn testnavnet og feildetaljene under
+  seksjonene. Rett feilen lokalt og kjør samme kommando igjen.
+- «Merknader» samler advarsler. En advarsel alene stopper ikke oppstarten.
+
+For rå testutskrift kan du fortsatt kjøre
+`.\.venv\Scripts\python.exe -m unittest discover -s tests -v`.
 
 ## 3. Starte og prøve med egen klient
 
