@@ -1,0 +1,57 @@
+"""Exercise launcher behavior using only temporary files and mocked SSH."""
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import run_server
+from tools.prepare import install
+
+
+class LaunchTests(unittest.TestCase):
+    def test_bundle(self) -> None:
+        """Verify local state and credentials files are excluded from transfers."""
+        with zipfile.ZipFile(io.BytesIO(run_server.bundle(run_server.ROOT))) as archive:
+            self.assertIn("server4/server_manager.py", archive.namelist())
+            self.assertIn("tests/test_integration.py", archive.namelist())
+            self.assertEqual(archive.read("server4/users.json"), b"{}")
+            self.assertFalse(any(".env" in name or ".venv" in name for name in archive.namelist()))
+
+    def test_no_launch_after_failure(self) -> None:
+        """A failing test or upload must stop the launch."""
+        with patch.object(sys, "argv", ["run_server.py"]), patch.object(run_server, "ssh", return_value=1) as ssh:
+            self.assertEqual(run_server.main(), 1)
+            ssh.assert_called_once()
+
+    def test_start_after_sync(self) -> None:
+        """Start in a terminal only after the preparation command succeeds."""
+        with patch.object(sys, "argv", ["run_server.py"]), patch.object(run_server, "ssh", return_value=0) as ssh:
+            self.assertEqual(run_server.main(), 0)
+            self.assertEqual(ssh.call_count, 2)
+            self.assertTrue(ssh.call_args.kwargs["tty"])
+            self.assertIn("server4/server_manager.py", ssh.call_args.args[0])
+
+    def test_install(self) -> None:
+        """Replace code, drop obsolete modules and retain server-managed state."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target, stage = root / "server4", root / "stage"
+            for path, count in [(target, 42), (stage / "server4", 1)]:
+                path.mkdir(parents=True)
+                config = dict(HOST="127.0.0.1", PORT=0, user_count=count, other=count)
+                (path / "config.json").write_text(json.dumps(config))
+            (target / "users.json").write_text('{"fixture": true}')
+            (target / "old.py").touch()
+            (stage / "server4/new.py").touch()
+            install(stage, target)
+            self.assertTrue((target / "new.py").exists())
+            self.assertFalse((target / "old.py").exists())
+            self.assertTrue((root / "server4.previous/old.py").exists())
+            self.assertEqual(json.loads((target / "users.json").read_text()), {"fixture": True})
+            saved = json.loads((target / "config.json").read_text())
+            self.assertEqual((saved["user_count"], saved["other"]), (42, 1))

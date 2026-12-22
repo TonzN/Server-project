@@ -17,8 +17,8 @@ uses `group_manager` for group lookups and automated DM assignments.
 `database_manager.py` focuses on online sessions and PostgreSQL.
 
 ## Fixed locally
-- `create_user`: align `security_mode` key with SQL schema; await profile
-  insert; do not report successful creation on failed insert.
+- `create_user` awaits insertion and checks its result. The field ordering
+  still reads the wrong key. See [compatibility](compatibility.md).
 - `change_persmission_level`: actually persist allowed role updates to
   PostgreSQL rather than mutating a temporary row dictionary.
 - `set_client`: use the retrieved DB profile, not mere truthiness of
@@ -33,7 +33,7 @@ uses `group_manager` for group lookups and automated DM assignments.
 - Legacy hard-coded JWT signing secret and fallback DB credentials
   must be **rotated/removed in a controlled deployment**, not silently.
 - `kill_server` still relies on an older JSON-based admin check.
-- No automated live-client integration or database tests were run.
+- Automated tests use synthetic clients and an isolated PostgreSQL fixture.
 - The existing login sequence and websocket action dispatch are unchanged.
 - Existing room/session edge cases have not been fully redesigned.
 

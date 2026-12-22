@@ -4,9 +4,11 @@ Development on `dev-build` targets **[Server 4](server4/README.md)**, a Python
 WebSocket server for accounts, direct messages and group chat backed by PostgreSQL.
 Server 3 remains the stable reference.
 
-From the repository root on Windows, use `python run_server.py --check` to verify
-SSH and remote imports. Use `python run_server.py` to start the installed Server 4
-copy on Ubuntu. Keep the terminal open. Stop with Ctrl+C.
+From Windows, run `python run_server.py` to test local changes, sync them to
+Ubuntu and start Server 4 over SSH. Stop the previous instance first. Keep the
+terminal open and use Ctrl+C to stop. Use `python run_server.py --test` to
+run the full suite without replacing or starting the installed server.
+Use `python run_server.py --check` for an SSH and import check.
 
 [Local setup and testing](server4/README.md) · [Roadmap](ROADMAP.md) ·
 [Backlog](TODO.md) · [Agent instructions](AGENTS.md) · [Handoff](AGENTSNOTES.md)

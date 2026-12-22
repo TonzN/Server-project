@@ -14,13 +14,21 @@ Server 4 builds response envelopes and sessions in `data_contracts.py`.
 The authentication decorator passes `auth_user` to sync and async handlers.
 See [room ownership and persistence changes](room-refactor.md).
 
-Offline tests cover ping dispatch and framing, session isolation, group
-membership, missing groups, authentication and pool startup failure/cleanup.
-A one.com smoke test opened the configured PostgreSQL pool, started the
-listener and received a WebSocket `join_protocol` packet. This does not
-verify login, schema compatibility or delivery with a real client.
+[Integration tests](../../tests/test_integration.py) use a disposable
+PostgreSQL cluster and real loopback WebSockets. They cover profile CRUD,
+wrong passwords, login with a legacy socket placeholder, heartbeat, disconnect,
+DM and group delivery, storage, offline behavior and malformed packets.
+See [test commands](../README.md#full-suite). The fixture schema is minimal.
 
 ## Known issues
+
+Two tests are marked `expectedFailure`. They do not block startup. An unexpected
+success requires updating the tests. Fixes affecting clients require owner approval.
+
+- Registration reads `securitymode` from a profile containing `security_mode`.
+  The resulting NULL fails the fixture's NOT NULL constraint.
+- `set_client` reads `data.socket`. Login with a null placeholder succeeds,
+  but the session lacks the real socket. The online registry has the connection.
 
 - `get_id` is synchronous but registered for async dispatch.
 - `pull_chat_history` points to an absent `pull_group_chat_history`.

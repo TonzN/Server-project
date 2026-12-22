@@ -8,21 +8,24 @@ protocol while the code is refactored incrementally.
 Requires Python, OpenSSH, the existing SSH key at ~/.ssh/id_ed25519 and a
 verified host entry in known_hosts. The launcher enforces host verification.
 
-```powershell
-python run_server.py --check
-python run_server.py
-```
+| Command | Effect |
+| --- | --- |
+| `python run_server.py --check` | Check SSH and installed imports |
+| `python run_server.py --test` | Run local code and tests in a temporary Ubuntu directory |
+| `python run_server.py` | Test, install and launch in the foreground |
 
-The check verifies SSH and Python imports only. The second command runs
-~/venv/bin/python in ~/Server-project-dev over SSH in the foreground.
-Wait for the WebSocket listening message. Keep the terminal open and use
-Ctrl+C to stop. A second start on an occupied port fails. Never kill an
-unknown listener to free the port.
+The launcher uploads local Python files in server4/ and tests/, config.json
+and the launch helpers over SSH. Uncommitted Python changes are included.
+It uses ~/venv/bin/python and the installed PostgreSQL binaries. No Git pull
+or package installation occurs. The stable ~/Server-project checkout stays intact.
 
-The remote server4/ directory is a snapshot. The launcher does not copy
-files, pull Git changes or restart services. Update the snapshot explicitly
-after testing changes. Keep the stable ~/Server-project checkout on
-unified-main untouched. run_aws_server.py is the older interactive SSH shortcut.
+Stop the old process first with Ctrl+C in its terminal. Failed tests, an
+occupied listener or an active launcher lock prevent installation. On success
+the launcher replaces ~/Server-project-dev/server4, retaining the previous
+directory as server4.previous until the next install. Only remote users.json
+and config.json's user_count are carried over. Other remote edits are replaced.
+Keep the SSH terminal open. If startup fails after installation, the new
+files remain installed and the previous version remains in server4.previous.
 
 The development listener uses ws://127.0.0.1:8765 on Ubuntu. External TLS and
 routing are separate. Code directories are isolated. Database, Python environment
@@ -40,7 +43,25 @@ python -m venv .venv
 ```
 
 On Ubuntu use python3 to create the environment and .venv/bin/python for
-the remaining commands. Tests use unittest and mocks and require no SSH or DB.
+the remaining commands. Default discovery skips the integration tests.
+
+## Full suite
+
+Run `python run_server.py --test` from Windows, even while the server is running.
+On Ubuntu with PostgreSQL binaries under /usr/lib/postgresql, run as a non-root user:
+
+```bash
+SERVER4_INTEGRATION=1 python -m unittest discover -s tests -v -b
+```
+
+Tests start a disposable PostgreSQL cluster with a private Unix socket and
+TCP disabled. Synthetic users and messages use a minimal test schema. WebSocket
+clients connect over loopback on a random port. Tests redirect legacy file
+writes and remove the cluster afterwards. They do not validate the deployed
+schema or use the installed application's database. GitHub Actions runs the
+suite on pushes and pull requests targeting dev-build without SSH or deployment.
+Two [known failures](docs/compatibility.md#known-issues) are tracked as
+expected failures and do not block startup.
 
 ## Direct startup
 

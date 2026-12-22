@@ -1,0 +1,28 @@
+name: Server 4 tests
+on:
+  push:
+    branches: [dev-build]
+  pull_request:
+    branches: [dev-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Run offline and isolated PostgreSQL and WebSocket tests
+        env:
+          SERVER4_INTEGRATION: "1"
+        run: python -m unittest discover -s tests -v -b

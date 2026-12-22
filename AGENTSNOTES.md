@@ -17,10 +17,10 @@ incremental changes and prior approval for architecture decisions.
 - Run from repo root. loads.py uses relative paths. Tests live in tests/.
 - Latest fixes cover auth_user injection, Python 3.10 syntax and startup via
   the configured pool. Importing server_manager no longer starts a listener.
-- one.com uses a separate snapshot in ~/Server-project-dev. run_server.py
-  starts that snapshot over SSH. Local changes do not sync automatically.
-  ~/Server-project is stable Server 3 on unified-main. Leave it untouched.
-- Remote check passed through PostgreSQL startup and join_protocol only.
-  Both versions may share data and port 8765. No isolated test DB yet.
-- Next investigate get_id dispatch and the missing group history handler.
-  Confirm intended results before changing client behavior.
+- `python run_server.py --test` runs local code on Ubuntu using a temporary
+  PostgreSQL cluster and loopback clients. GitHub Actions runs the same suite.
+  See [known failures](server4/docs/compatibility.md) before editing login.
+- `python run_server.py` tests, replaces ~/Server-project-dev/server4 and
+  launches via SSH. Preserve remote users.json and user_count. The running
+  app can share DB and port 8765 with Server 3. Leave ~/Server-project intact.
+- Next review login and registration with owner, then get_id and group history.

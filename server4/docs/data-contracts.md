@@ -65,8 +65,8 @@ database_user["permission_level"] = "admin"   # local mutation only
 
 Read a user with `await db_get_user_profile("alice")`. Update one column
 with `await db_add_user_data("alice", "permission_level", "basic")`.
-Server 4 uses `security_mode` and awaits the insert in `create_user`.
-End-to-end registration still needs testing against an isolated database.
+Server 4 awaits the insert but reads `securitymode` during serialization.
+See the [registration failure](compatibility.md#known-issues).
 
 ## 4. Active session: `_user_profiles` memory cache
 Key: `session_key` from the validated JWT, value:
