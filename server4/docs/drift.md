@@ -12,7 +12,19 @@ Kjør bare SQL-filen ved opprettelse av en tom database.
 Ved bytte av JWT-nøkkel må klientene logge inn på nytt. Stopp gammel
 instans med Ctrl+C før oppstart. Server 3 og Server 4 deler fortsatt port 8765.
 
-## Koble til Infisical Cloud EU én gang
+## Status på one.com 28. desember 2026
+
+Oppsettet er ferdig. Ved vanlig bruk holder det å kjøre `python run_server.py`.
+En midlertidig kopi hentet alle seks verdiene, koblet til riktig database med
+riktig rolle og validerte et nytt JWT. Overgangsfilen er fjernet. Se
+[endringsloggen](2026-12-28.md) for testene og hva som gjenstår.
+
+Importidentiteten har `No Access`. Leseidentiteten har `Viewer` i hele prosjektet.
+Koden henter fra `dev` i `/`. Hold produksjonsverdier utenfor dette prosjektet.
+Ved lesefeil må du kontrollere EU-tilkoblingen, leseidentiteten og rettighetene
+til konfigurasjonsfilen. Unngå å skrive ut filinnhold eller verdier.
+
+## Engangsimport på en ny maskin med overgangsfil
 
 1. Åpne [Infisical EU](https://eu.infisical.com) og velg et eget Secret Manager-prosjekt for Server 4.
    Bruk miljøet `dev` og rotmappen `/`. Finn prosjekt-ID i prosjektinnstillingene.
@@ -25,7 +37,8 @@ instans med Ctrl+C før oppstart. Server 3 og Server 4 deler fortsatt port 8765.
 4. Oppsettet overfører bare de seks verdiene nedenfor fra Ubuntu. Det avbryter ved
    konflikt, leser tilbake verdiene med leseidentiteten og sammenligner dem.
    Etter bekreftelse erstattes den midlertidige filen med leseidentitetens
-   tilgangsopplysninger. Fjern den midlertidige skriveidentiteten i Infisical.
+   tilgangsopplysninger. Fjern skrivetilgangen i Infisical og tilbakekall
+   eventuelle aktive importnøkler.
 5. Ved neste ordinære oppstart henter serveren innstillingene én gang fra EU.
    Endringer i Infisical krever ny oppstart. Testene bruker egne verdier.
 

@@ -2,6 +2,8 @@
 
 [**Norsk guide for utvikling, testing og synkronisering**](ARBEIDSFLYT.md)
 
+[Endringslogg 18.–28. desember 2026](server4/docs/2026-12-28.md) · [Dev blog — Getting back into global chat](blog/28-12-2026.md)
+
 Development on `dev-build` targets **[Server 4](server4/README.md)**, a Python
 WebSocket server for accounts, direct messages and group chat backed by PostgreSQL.
 Server 3 remains the stable reference. Its dev-build copy requires

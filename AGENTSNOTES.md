@@ -28,4 +28,5 @@ incremental changes and prior approval for architecture decisions.
 - Dispatch awaits results only when needed. get_id returns #id. Group history
   takes [group] after join. See [contracts](server4/docs/data-contracts.md).
 - Disconnect cleanup is socket-specific. See [reconnect tests and lifecycle](server4/docs/room-refactor.md).
-  Next verify Infisical EU activation and the actual client. See TODO.md.
+- Infisical EU readback, DB role and JWT verified on a temporary copy.
+  Next check the real client and TLS after a normal launch. See [December log](server4/docs/2026-12-28.md).

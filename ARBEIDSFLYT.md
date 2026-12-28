@@ -78,7 +78,8 @@ For rå testutskrift kan du fortsatt kjøre
 Gamle testkontoer og meldinger er ikke kopiert. Registrer en ny testkonto.
 Ny JWT-nøkkel betyr ny innlogging. Bruk `--test` for midlertidige data.
 
-Se [Infisical og tilgang](server4/docs/drift.md) for nøkkeloppsett og adminrettigheter.
+Infisical EU er satt opp på one.com. Hopp over `--connect-infisical` ved vanlig
+utvikling. Se [driftsguiden](server4/docs/drift.md) for tilgang og feilsøking.
 
 1. Stopp en eventuell tidligere Server 4 med Ctrl+C i terminalen der den kjører.
 2. Kjør `python run_server.py`. Vent på `WebSocket Server running on ws://127.0.0.1:8765`.

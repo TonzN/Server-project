@@ -21,7 +21,8 @@
 - [x] Remove tracked user fixtures, DB passwords and JWT keys from dev-build.
 - [x] Require PostgreSQL admin and matching connection for graceful shutdown.
 - [x] Test log privacy, permission changes and concurrent loopback clients.
-- [ ] Complete Infisical EU onboarding, verify readback and revoke temporary writer.
+- [x] Verify Infisical EU readback and disable temporary writer access (No Access).
+- [ ] Schedule reader credential rotation and verify the replacement before revocation.
 - [ ] Coordinate old shared DB password and JWT rotation with stable Server 3.
 - [ ] Confirm external TLS and real-client routing. Nginx config was inspected only.
 - [ ] Plan versioned migrations, username uniqueness, admin bootstrap and restore drills.
