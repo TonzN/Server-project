@@ -1,6 +1,42 @@
 # Server 4 på one.com
 
-## Hva skjer ved neste oppstart?
+## Sosiale funksjoner 29. desember 2026
+
+Etter isolerte tester tok vi en privat PostgreSQL-kopi i
+`~/.local/state/server4/backups/` med `pg_dump -Fc`. Vi kontrollerte
+innholdslisten og leste arkivet med `pg_restore -f /dev/null`.
+Full tilbakelegging i en separat database gjenstår.
+
+Skjemaeieren kjørte [001](../migrations/001_social.sql) og
+[tilgangene](../../tools/social_grants.sql) i samme transaksjon på
+`server4_dev`. Tabellen `server4_migrations` har versjon 1. Ikke kjør
+001 på nytt. For en ny, tom utviklingsdatabase opprettes først basistabellene,
+deretter migreringene i stigende rekkefølge og til sist rettighetene til
+applikasjonsrollen. Vanlig serverstart migrerer kun den isolerte testdatabasen.
+
+Alle 53 tester besto på Ubuntu. To nye PyQt-klienter fra kildekoden prøvde
+vennskap, meldinger, kanaltilgang, invitasjoner og fjerning av medlemmer over
+ekstern WSS. De to testkontoene og tilhørende testdata ble fjernet. Ved
+tilbakerulling av kode kan gammel Server 4 kjøre med de nye tabellene urørt.
+
+## Tidligere klienttest 29. desember 2026
+
+Server 4 startet via `python run_server.py` etter 44 beståtte tester på Ubuntu.
+Fra Windows fikk vi TLS 1.3 med gyldig Let's Encrypt-sertifikat og HTTP 101
+ved oppgradering til WebSocket på `wss://vps-5510.onecom-cloud.one/ws`.
+Nginx håndterer TLS og sender trafikken videre til `127.0.0.1:8765` på Ubuntu.
+HTTP på `/` gir 301 til HTTPS. En vanlig HTTPS-forespørsel (GET) på `/` gir
+426 fordi tjenesten forventer WebSocket. Nginx ble beholdt uendret.
+
+Vi kjørte den lokale PyQt-klienten uten synlig vindu med separat konfigurasjon.
+Klienten registrerte en testkonto, ble med i global chat og sendte en melding.
+Etter brå avslutning logget en ny klientprosess inn med samme konto, viste den
+første meldingen én gang, sendte en ny melding og koblet fra kontrollert.
+Menyen bruker fortsatt `pull_all_chat_history`. Testen sendte også `get_id` og
+`pull_chat_history` via klientens forespørselskø og bekreftet ID-format og
+meldingsrekkefølge. Testkontoen og begge meldingene ble fjernet etterpå.
+
+## Hva skjer ved oppstart?
 
 `python run_server.py` tester og starter den lokale versjonen på Ubuntu.
 Den nye versjonen bruker databasen `server4_dev` med rollen `server4_app`.
@@ -58,6 +94,11 @@ kan alle seks miljøvariabler brukes samlet, ellers brukes den private
 overgangsfilen. Ingen nøkler skal ligge i repoet eller i GitHub Actions.
 
 ## Drift og tilgang
+
+Kjør `python run_server.py --logs` på Windows for et separat loggvindu.
+Ubuntu lagrer hendelsene i `~/Server-project-dev/.logs/server4.log` utenfor
+synkroniseringsmappen. Mappen er privat (0700). Loggen roteres ved omtrent
+1 MB og beholder to tidligere filer. Se [hendelsene i arbeidsflyten](../../ARBEIDSFLYT.md).
 
 Applikasjonsloggen viser tidspunkt, nivå, modul og hendelse. Se etter
 `event=server_ready`, `event=login_denied` og `event=shutdown_requested`.

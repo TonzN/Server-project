@@ -1,6 +1,7 @@
 # Room ownership and compatible fixes
 
-All DM and group state now belongs to `group_manager.py`:
+Legacy DM and global room state belongs to `group_manager.py`.
+[Persistent social memberships](phase4.md) are separate from these registries.
 
 | Registry | Key | Stored value |
 | --- | --- | --- |

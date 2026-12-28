@@ -10,6 +10,14 @@ import warnings
 
 
 SECTIONS = {
+    "Venner og private samtaler": {
+        "desktop_transport": "Klientens nettverkslag og global historikk",
+        "social_pages": "Samtidige forespørsler og sideinndeling",
+        "client_state": "Sene svar og trukket tilgang ryddes fra klienten",
+        "friend_flow": "Venneforespørsler, varsler og meldinger uten nett",
+        "space_access": "Invitasjoner, roller og tilgang til kanalhistorikk",
+        "social_identity": "Økt, inndata og varig gruppemedlemskap",
+    },
     "Konto og innlogging": {
         "profile_crud": "Opprett, les, endre og slett en bruker i PostgreSQL",
         "registration": "Registrering lagrer riktig sikkerhetsmodus",
@@ -49,6 +57,7 @@ SECTIONS = {
         "revoked_shutdown": "Fjernet adminrettighet gjelder umiddelbart",
         "role_permissions": "Bare administratorer kan endre roller",
         "private_logs": "Loggene utelater innhold, token og passord",
+        "event_file": "Loggfilen roteres og filtrerer bort andre meldinger",
         "parallel_clients": "Samtidige klienter får svar og rydder opp etter seg",
     },
     "Infisical og konfigurasjon": {
@@ -67,6 +76,8 @@ SECTIONS = {
         "install": "Installasjon bevarer serverens brukerdata",
         "no_launch_after_failure": "Feil stopper oppstarten",
         "start_after_sync": "Serveren starter etter vellykket synkronisering",
+        "follow_logs": "Loggvisning starter ikke serveren",
+        "logs_window": "Windows åpner loggen i egen terminal",
         "pool_failure_prevents_listening": "Databasefeil hindrer oppstart",
         "pool_closed_on_server_error": "Databasepoolen lukkes ved serverfeil",
     },

@@ -1,0 +1,245 @@
+"""Persistent friend, invitation and chat actions. Only social clients receive refresh hints."""
+import asyncio
+import logging
+from typing import Any
+
+import asyncpg
+
+from data_contracts import build_response
+from database_manager import get_user, server_pool
+from server_utils import get_user_profile
+
+logger = logging.getLogger(__name__)
+
+
+class Denied(Exception):
+    """A stable public error code, independent of database diagnostics."""
+
+
+def require(ok: object, code: str = "forbidden") -> None:
+    """Abort and roll back an invalid request."""
+    if not ok:
+        raise Denied(code)
+
+
+def field(data: dict, key: str, limit: int = 64) -> str:
+    """Validate text before storing it or using it in a lookup."""
+    text = data.get(key)
+    require(isinstance(text, str) and text.strip() and len(text) <= limit
+            and "\x00" not in text, "invalid_data")
+    return text.strip()
+
+
+def number(data: dict, key: str, limit: int = 2147483647) -> int:
+    """Accept only positive JSON integers in range."""
+    value = data.get(key)
+    require(type(value) is int and 0 < value <= limit, "invalid_data")
+    return value
+
+
+async def snapshot(db: asyncpg.Connection, uid: str) -> dict:
+    """Load only the caller's relationships, invitations and joined spaces."""
+    links = await db.fetch("""
+        SELECT u.username AS name, f.accepted, f.sender=$1 AS outgoing
+        FROM friendships f JOIN users u ON u.id=CASE WHEN f.sender=$1 THEN f.recipient ELSE f.sender END
+        WHERE $1 IN (f.sender,f.recipient) ORDER BY u.username""", uid)
+    invites = await db.fetch("""
+        SELECT s.id, s.name, s.kind, u.username AS inviter FROM invitations i
+        JOIN spaces s ON s.id=i.space JOIN users u ON u.id=i.inviter
+        WHERE i.account=$1 ORDER BY s.id""", uid)
+    spaces = await db.fetch("""
+        SELECT s.*, m.role FROM memberships m JOIN spaces s ON s.id=m.space
+        WHERE m.account=$1 ORDER BY s.id""", uid)
+    by_id = {r["id"]: dict(r, channels=[], members=[], pending=[]) for r in spaces}
+    ids = list(by_id)
+    for row in await db.fetch("SELECT * FROM channels WHERE space=ANY($1::int[]) ORDER BY id", ids):
+        by_id[row["space"]]["channels"].append(dict(row))
+    for row in await db.fetch("""
+        SELECT space, username AS name, role FROM memberships JOIN users ON id=account
+        WHERE space=ANY($1::int[]) ORDER BY username""", ids):
+        by_id[row["space"]]["members"].append(dict(row))
+    for row in await db.fetch("""
+        SELECT space, username FROM invitations JOIN users ON id=account
+        WHERE space=ANY($1::int[]) ORDER BY username""", ids):
+        space = by_id[row["space"]]
+        if space["role"] != "member":
+            space["pending"].append(row["username"])
+    return dict(links=[dict(r, online=r["accepted"] and get_user(r["name"]) is not None)
+                       for r in links], invites=[dict(r) for r in invites], spaces=list(by_id.values()))
+
+
+async def target(db: asyncpg.Connection, data: dict, uid: str) -> str:
+    """Resolve a unique peer, never an ID supplied as the acting account."""
+    rows = await db.fetch("SELECT id FROM users WHERE username=$1", field(data, "user", 200))
+    require(len(rows) == 1, "unknown_user")
+    require(rows[0]["id"] != uid, "self")
+    return rows[0]["id"]
+
+
+async def friendship(db: asyncpg.Connection, op: str, uid: str, other: str) -> None:
+    """Permit acceptance and rejection only by the pending recipient."""
+    if op == "request":
+        await db.execute("INSERT INTO friendships(sender,recipient) VALUES($1,$2)", uid, other)
+        return
+    queries = {
+        "accept": "UPDATE friendships SET accepted=true WHERE recipient=$1 AND sender=$2 AND NOT accepted",
+        "reject": "DELETE FROM friendships WHERE recipient=$1 AND sender=$2 AND NOT accepted",
+        "cancel": "DELETE FROM friendships WHERE sender=$1 AND recipient=$2 AND NOT accepted",
+        "unfriend": """DELETE FROM friendships WHERE accepted AND
+                       ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1))"""
+    }
+    require(op in queries, "invalid_operation")
+    result = await db.execute(queries[op], uid, other)
+    require(result.endswith(" 1"), "wrong_state")
+
+
+async def audience(db: asyncpg.Connection, space: int) -> set[str]:
+    """Resolve the recipients of a refresh notification."""
+    return {r[0] for r in await db.fetch("""
+        SELECT account FROM memberships WHERE space=$1
+        UNION SELECT account FROM invitations WHERE space=$1""", space)}
+
+
+async def manage(db: asyncpg.Connection, uid: str, op: str, data: dict) -> set[str]:
+    """Serialize role and membership changes on the space row."""
+    if op == "create":
+        kind = field(data, "kind")
+        require(kind in ("group", "server"), "invalid_data")
+        sid = await db.fetchval("INSERT INTO spaces(name,kind) VALUES($1,$2) RETURNING id",
+                                field(data, "name"), kind)
+        await db.execute("INSERT INTO memberships VALUES($1,$2,'owner')", sid, uid)
+        await db.execute("INSERT INTO channels(space,name) VALUES($1,'general')", sid)
+        return set()
+    sid = number(data, "space")
+    kind = await db.fetchval("SELECT kind FROM spaces WHERE id=$1 FOR UPDATE", sid)
+    require(kind)
+    role = await db.fetchval("SELECT role FROM memberships WHERE space=$1 AND account=$2", sid, uid)
+    notify = await audience(db, sid)
+    if op in ("join", "decline"):
+        require(await db.fetchval("DELETE FROM invitations WHERE space=$1 AND account=$2 RETURNING true",
+                                  sid, uid))
+        if op == "join":
+            await db.execute("INSERT INTO memberships VALUES($1,$2,'member')", sid, uid)
+    elif op == "leave":
+        require(role in ("admin", "member"))
+        await db.execute("DELETE FROM memberships WHERE space=$1 AND account=$2", sid, uid)
+        await db.execute("DELETE FROM invitations WHERE space=$1 AND inviter=$2", sid, uid)
+    elif op == "channel":
+        require(kind == "server" and role in ("owner", "admin"))
+        await db.execute("INSERT INTO channels(space,name) VALUES($1,$2)", sid, field(data, "name"))
+    else:
+        require(role in ("owner", "admin"))
+        other = await target(db, data, uid)
+        previous = await db.fetchval("SELECT role FROM memberships WHERE space=$1 AND account=$2",
+                                     sid, other)
+        if op == "invite":
+            require(not previous, "already_member")
+            await db.execute("INSERT INTO invitations VALUES($1,$2,$3)", sid, other, uid)
+            notify.add(other)
+        elif op == "revoke":
+            require(await db.fetchval("DELETE FROM invitations WHERE space=$1 AND account=$2 RETURNING true",
+                                      sid, other))
+        elif op == "remove":
+            require(previous == "member" or (role == "owner" and previous == "admin"))
+            await db.execute("DELETE FROM memberships WHERE space=$1 AND account=$2", sid, other)
+        elif op in ("promote", "demote"):
+            require(role == "owner" and previous == ("member" if op == "promote" else "admin"))
+            await db.execute("UPDATE memberships SET role=$3 WHERE space=$1 AND account=$2",
+                             sid, other, "admin" if op == "promote" else "member")
+        else:
+            raise Denied("invalid_operation")
+        if op in ("remove", "demote"):
+            await db.execute("DELETE FROM invitations WHERE space=$1 AND inviter=$2", sid, other)
+    return notify
+
+
+async def chat(db: asyncpg.Connection, uid: str, op: str, data: dict) -> tuple[dict, set[str]]:
+    """Authorize each page or post. A direct conversation requires a current friendship."""
+    require(("channel" in data) != ("user" in data), "invalid_data")
+    cid = peer = None
+    if "channel" in data:
+        cid = number(data, "channel")
+        sid = await db.fetchval("""
+            SELECT c.space FROM channels c JOIN memberships m ON m.space=c.space
+            WHERE c.id=$1 AND m.account=$2 FOR SHARE OF m""", cid, uid)
+        require(sid)
+    else:
+        peer = await target(db, data, uid)
+        require(await db.fetchval("""SELECT true FROM friendships WHERE accepted AND
+            ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) FOR SHARE""", uid, peer))
+    if op == "send":
+        mid = await db.fetchval("""
+            INSERT INTO posts(channel,peer,author,body) VALUES($1,$2,$3,$4) RETURNING id""",
+                                cid, peer, uid, field(data, "body", 4000))
+        recipients = {peer} if peer else {r[0] for r in await db.fetch(
+            "SELECT account FROM memberships WHERE space=$1", sid)}
+        return {"id": mid}, recipients
+    before = number(data, "before", 2**63-1) if "before" in data else 2**63-1
+    rows = await db.fetch("""
+        SELECT p.id, u.username AS author, p.body, p.sent FROM posts p JOIN users u ON u.id=p.author
+        WHERE p.id<$1 AND (p.channel=$2 OR (p.author=$3 AND p.peer=$4) OR
+                            (p.author=$4 AND p.peer=$3)) ORDER BY p.id DESC LIMIT 51""",
+                          before, cid, uid, peer)
+    return {"posts": [dict(r, sent=r["sent"].isoformat()) for r in reversed(rows[:50])],
+            "more": len(rows) > 50}, set()
+
+
+async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, set[str]]:
+    """Route one validated operation within the caller's transaction."""
+    op = field(data, "op")
+    if op == "sync":
+        return await snapshot(db, uid), set()
+    if op == "global_history":
+        before = number(data, "before", 2**63-1) if "before" in data else 2**63-1
+        rows = await db.fetch("""
+            SELECT message_id AS id, sender AS author, message AS body, timestamp AS sent
+            FROM messages WHERE receiver='global' AND message_id < $1::bigint
+            AND NOT EXISTS (SELECT 1 FROM users WHERE username='global')
+            ORDER BY message_id DESC LIMIT 51""", before)
+        return {"posts": [dict(r, sent=r["sent"].isoformat()) for r in reversed(rows[:50])],
+                "more": len(rows) > 50}, set()
+    if op in ("request", "accept", "reject", "cancel", "unfriend"):
+        other = await target(db, data, uid)
+        await friendship(db, op, uid, other)
+        return {}, {other}
+    if op in ("history", "send"):
+        return await chat(db, uid, op, data)
+    return {}, await manage(db, uid, op, data)
+
+
+async def refresh(name: str) -> None:
+    """Send a content-free invalidation only to opted-in clients."""
+    socket = get_user(name)
+    if socket and getattr(socket, "social_enabled", False):
+        try:
+            await asyncio.wait_for(socket.send(build_response({"event": "refresh"}, "social_event").encode()), 2)
+        except Exception:
+            logger.info("event=refresh_unavailable")
+
+
+async def social(data: Any, token: str | None) -> dict:
+    """Use the authenticated identity and publish notifications only after commit."""
+    profile = get_user_profile(token)
+    if not profile or get_user(profile["name"]) is not profile["socket"]:
+        return {"ok": False, "error": "unauthorized"}
+    try:
+        require(isinstance(data, dict), "invalid_data")
+        if data.get("op") == "global_history":
+            require(profile.get("subscribed_room") == "global")
+        uid = profile["id"]
+        async with server_pool.get_pool("main_pool").acquire() as db:
+            isolation = "repeatable_read" if data.get("op") == "sync" else "read_committed"
+            async with db.transaction(isolation=isolation):
+                result, recipients = await execute(db, uid, data)
+                names = await db.fetch("SELECT username FROM users WHERE id=ANY($1::varchar[])",
+                                       list(recipients - {uid})) if recipients else []
+        profile["socket"].social_enabled = True
+        await asyncio.gather(*(refresh(row[0]) for row in names))
+        return {"ok": True, "result": result}
+    except Denied as exc:
+        return {"ok": False, "error": str(exc)}
+    except (asyncpg.UniqueViolationError, asyncpg.SerializationError):
+        return {"ok": False, "error": "conflict"}
+    except Exception as exc:
+        logger.warning("event=social_failed error=%s", type(exc).__name__)
+        return {"ok": False, "error": "unavailable"}

@@ -51,8 +51,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                                              database="postgres", min_size=1, max_size=4)
         self.addAsyncCleanup(self.pool.close)
         schema = Path(__file__).resolve().parents[1] / "tools/server4_schema.sql"
-        await self.pool.execute("DROP TABLE IF EXISTS public.users, public.messages")
+        await self.pool.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
         await self.pool.execute(schema.read_text(encoding="utf-8"))
+        for migration in sorted((schema.parents[1] / "server4/migrations").glob("*.sql")):
+            await self.pool.execute(migration.read_text(encoding="utf-8"))
         patches = [patch.object(server.utils, "runtime_settings",
                                 return_value={"SERVER4_JWT_SECRET": secrets.token_urlsafe(48)}),
                    patch.dict(db.server_pool._pools, {"main_pool": self.pool}),
@@ -111,6 +113,137 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call(client, "veus", data), "1")
         self.assertEqual(await self.call(client, "set_user", data), "True")
         return client
+
+    async def social(self, client: tuple, op: str, error: str = "", **values) -> dict:
+        """Consume refresh hints independently from the tagged response."""
+        ws, token = client
+        await ws.send(json.dumps(dict(action="social", data=dict(op=op, **values),
+                                      token=token, tag="reply")))
+        while True:
+            payload, tag = json.loads(await asyncio.wait_for(ws.recv(), 4))["data"]
+            if tag == "social_event":
+                self.assertEqual(payload, {"event": "refresh"})
+                continue
+            self.assertEqual(tag, "reply")
+            if error:
+                self.assertEqual(payload, {"ok": False, "error": error})
+                return {}
+            self.assertTrue(payload["ok"], payload.get("error"))
+            return payload["result"]
+
+    async def test_friend_flow(self) -> None:
+        """Only the recipient can accept. Preserve requests and private messages offline."""
+        a = await self.register("ada")
+        b = await self.register("bob")
+        await self.social(b, "sync")
+        await self.social(a, "request", "self", user="ada")
+        await self.social(a, "request", user="bob")
+        hint, tag = json.loads(await asyncio.wait_for(b[0].recv(), 3))["data"]
+        self.assertEqual((hint, tag), ({"event": "refresh"}, "social_event"))
+        await self.social(a, "accept", "wrong_state", user="bob")
+        await self.social(b, "request", "conflict", user="ada")
+        await self.social(b, "reject", user="ada")
+        await self.social(a, "request", user="bob")
+        await self.social(a, "cancel", user="bob")
+        await b[0].close()
+        await self.social(a, "request", user="bob")
+        b = await self.sign_in("bob")
+        self.assertFalse((await self.social(b, "sync"))["links"][0]["outgoing"])
+        await self.social(b, "accept", user="ada")
+        await b[0].close()
+        await self.social(a, "send", user="bob", body="fixture")
+        b = await self.sign_in("bob")
+        self.assertEqual(len((await self.social(b, "history", user="ada"))["posts"]), 1)
+        await self.social(a, "unfriend", user="bob")
+        await self.social(b, "history", "forbidden", user="ada")
+        self.assertFalse((await self.social(b, "sync"))["links"])
+
+    async def test_space_access(self) -> None:
+        """Access ends on removal, including history and pending admin invitations."""
+        a, b, c = [await self.register(name) for name in ("ada", "bob", "cy")]
+        await self.social(a, "create", name="Same", kind="server")
+        await self.social(a, "create", name="Same", kind="group")
+        first, second = (await self.social(a, "sync"))["spaces"]
+        sid, cid = first["id"], first["channels"][0]["id"]
+        await self.social(a, "channel", "forbidden", space=second["id"], name="extra")
+        await self.social(a, "send", channel=cid, body="fixture")
+        await self.social(a, "invite", space=sid, user="bob")
+        await self.social(c, "join", "forbidden", space=sid)
+        await self.social(b, "history", "forbidden", channel=cid)
+        await self.social(b, "join", space=sid)
+        self.assertEqual(len((await self.social(b, "history", channel=cid))["posts"]), 1)
+        await self.social(b, "channel", "forbidden", space=sid, name="two")
+        await self.social(a, "promote", space=sid, user="bob")
+        await self.social(b, "channel", space=sid, name="two")
+        extra = (await self.social(b, "sync"))["spaces"][0]["channels"][1]["id"]
+        self.assertFalse((await self.social(b, "history", channel=extra))["posts"])
+        await self.social(b, "invite", space=sid, user="cy")
+        await self.social(b, "remove", "forbidden", user="ada", space=sid)
+        await self.social(a, "remove", user="bob", space=sid)
+        await self.social(c, "join", "forbidden", space=sid)
+        await self.social(b, "send", "forbidden", channel=cid, body="fixture")
+        await self.social(b, "history", "forbidden", channel=cid)
+        await self.social(a, "invite", space=sid, user="cy")
+        await self.social(c, "decline", space=sid)
+        await self.social(a, "invite", space=sid, user="cy")
+        await self.social(a, "revoke", space=sid, user="cy")
+        self.assertFalse((await self.social(c, "sync"))["invites"])
+
+    async def test_social_identity(self) -> None:
+        """Reject mismatched sockets, bad input and stale membership on reconnect."""
+        a, b = await self.register("ada"), await self.register("bob")
+        await self.social((b[0], a[1]), "sync", "unauthorized")
+        await self.social(a, "create", "invalid_data", kind="server", name=" ")
+        await self.social(a, "create", kind="group", name="global")
+        group = (await self.social(a, "sync"))["spaces"][0]
+        sid, cid = group["id"], group["channels"][0]["id"]
+        await self.social(a, "invite", space=sid, user="bob")
+        await self.social(b, "join", space=sid)
+        await self.social(b, "send", "invalid_data", channel=cid, body="x"*4001)
+        await self.social(b, "send", channel=cid, body="fixture")
+        await b[0].close()
+        b = await self.sign_in("bob")
+        self.assertEqual((await self.social(b, "sync"))["spaces"][0]["id"], sid)
+        await self.social(b, "leave", space=sid)
+        await self.social(b, "history", "forbidden", channel=cid)
+
+    async def test_desktop_transport(self) -> None:
+        """Run the actual desktop transport against an isolated WebSocket listener."""
+        from client.transport import session
+        commands, events = asyncio.Queue(), asyncio.Queue()
+        task = asyncio.create_task(session(self.url, "ada", "fixture-only", True, commands,
+                                           lambda kind, data: events.put_nowait((kind, data))))
+        try:
+            self.assertEqual((await asyncio.wait_for(events.get(), 6))[0], "ready")
+            b = await self.register("bob")
+            await self.social(b, "request", user="ada")
+            self.assertEqual((await asyncio.wait_for(events.get(), 4))[0], "social_event")
+            for op, data in [("accept", {"user": "bob"}), ("global_send", {"body": "fixture"}),
+                             ("global_history", {})]:
+                await commands.put((op, data, {}))
+                event, reply = await asyncio.wait_for(events.get(), 4)
+                self.assertEqual((event, reply["op"]), ("reply", op))
+            self.assertEqual(len(reply["data"]["posts"]), 1)
+        finally:
+            await commands.put(None)
+            await asyncio.wait_for(task, 5)
+
+    async def test_social_pages(self) -> None:
+        """Concurrent requests create one link and pagination retains exact message boundaries."""
+        a, b = await self.register("ada"), await self.register("bob")
+        replies = await asyncio.gather(self.call(a, "social", {"op": "request", "user": "bob"}),
+                                       self.call(b, "social", {"op": "request", "user": "ada"}))
+        self.assertEqual(sum(r["ok"] for r in replies), 1)
+        await self.social(a, "create", name="group", kind="group")
+        cid = (await self.social(a, "sync"))["spaces"][0]["channels"][0]["id"]
+        await self.pool.execute("""INSERT INTO posts(channel,author,body)
+            SELECT $1,id,'fixture' FROM users, generate_series(1,51) WHERE username='ada'""", cid)
+        page = await self.social(a, "history", channel=cid)
+        self.assertTrue(page["more"])
+        self.assertEqual(len(page["posts"]), 50)
+        older = await self.social(a, "history", channel=cid, before=page["posts"][0]["id"])
+        self.assertFalse(older["more"])
+        self.assertEqual(len(older["posts"]), 1)
 
     async def test_registration(self) -> None:
         """Check that the default security mode is persisted."""

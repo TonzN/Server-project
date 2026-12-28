@@ -1,6 +1,8 @@
 import asyncio
 import inspect
 import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 import time
 from typing import Any
 from websockets.exceptions import ConnectionClosed
@@ -20,6 +22,7 @@ from request_manager import (join_group_chat, join_room, kill_server, leave_grou
                              leave_room, ping, show_online_users, update_users_count)
 from security_manager import change_persmission_level, get_permission_level, verify_user
 from server_utils import get_id, get_user_profile
+from social_manager import social
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +87,7 @@ async def safe_client_disconnect(client_socket, loop, username, token):
         await client_socket.close()
 
 
-async def dispatch_action(action: str, data: Any, token: str | None) -> str:
+async def dispatch_action(action: str, data: Any, token: str | None) -> str | dict:
     """Call a configured action once and stringify its resolved result for legacy clients."""
     if not token and action not in message_function_keys:
         return "WARNING: Missing token, please login again"
@@ -92,7 +95,7 @@ async def dispatch_action(action: str, data: Any, token: str | None) -> str:
     result = handler(data, token)
     if inspect.isawaitable(result):
         result = await result
-    return str(result)
+    return result if action == "social" else str(result)
 
 
 async def client_recieve_handler(websocket, loop, recieve_timout):
@@ -131,7 +134,7 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
             tag = packet.tag
             token = packet.token
         else:
-            logger.debug("event=packet_invalid")
+            logger.info("event=packet_invalid")
             response = build_response("Invalid packet format", "error")
             await websocket.send(response.encode()) 
             return False
@@ -140,7 +143,14 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
         if function in func_keys:  #checks if action requested exist as something the client can call for
             try:
                 logger.debug("event=dispatch action=%s", function)
-                response = await dispatch_action(function, msg, token)
+                if function == "social":
+                    session = get_user_profile(token) if token else None
+                    if not session or session["socket"] is not websocket:
+                        response = {"ok": False, "error": "unauthorized"}
+                    else:
+                        response = await dispatch_action(function, msg, token)
+                else:
+                    response = await dispatch_action(function, msg, token)
 
             except Exception as e: #sends back error message, this error means something wrong happened while running given function
                 logger.warning("event=client_recieve_handler_failed error=%s", type(e).__name__)
@@ -209,7 +219,10 @@ async def login(websocket, loop):
                     return True 
             except Exception as e:
                 logger.warning("event=login_failed error=%s", type(e).__name__)
-        logger.info("event=login_denied")
+        if verified[0] == "veus":
+            logger.info("event=login_denied")
+        elif verified != "Client closed" and verified[0] != "create_user":
+            logger.info("event=login_incomplete")
 
     return False
 
@@ -231,8 +244,10 @@ async def create_user(user_data, token): #userdata must be sent from the client 
             }
             insert_result = await db_add_user_profile(user_insert_values(profile))
             if not insert_result:
+                logger.warning("event=registration_failed")
                 return False
             update_users_count() #this updates user count to make sure next generated id is unique
+            logger.info("event=registration_created")
             return 1
         else:
             logger.info("event=registration_duplicate")
@@ -254,7 +269,7 @@ async def client_handler(websocket, path=None):
     Whenever you disconnect the client for whatever reason use safe client disconnect and await it since its async.
     Login sequence HAS to go thru to make sure only registered users enters the main loop.
     """
-    logger.debug("event=connection_opened")
+    logger.info("event=connection_opened")
     loop = asyncio.get_running_loop()
     token = utils.generate_token()
     username = None
@@ -287,6 +302,7 @@ async def client_handler(websocket, path=None):
             sleep_interval = max(0.01, min(0.1, sleep_interval * (1.1 if elapsed_time < sleep_interval else 0.9)))
             await asyncio.sleep(sleep_interval)
     finally:
+        logger.info("event=connection_closed")
         await safe_client_disconnect(websocket, loop, username, token)
 
 
@@ -310,9 +326,21 @@ async def main() -> None:
         await pool.close()
 
 
+def event_log(directory: Path) -> RotatingFileHandler:
+    """Keep a bounded, private log of application events outside the synced code."""
+    directory.mkdir(mode=0o700, exist_ok=True)
+    directory.chmod(0o700)
+    handler = RotatingFileHandler(directory / "server4.log", maxBytes=1_000_000,
+                                  backupCount=2, encoding="utf-8")
+    handler.addFilter(lambda record: str(record.msg).startswith("event="))
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    return handler
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("websockets").setLevel(logging.WARNING)
+    logging.getLogger().addHandler(event_log(Path(".logs")))
     try:
         runtime_settings()
         asyncio.run(main())

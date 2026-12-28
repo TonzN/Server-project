@@ -1,6 +1,9 @@
 # Compatibility notes and inherited issues
 
-## Explicitly frozen
+## Explicitly frozen for legacy clients
+
+The additional [social action](phase4.md) uses structured JSON inside the
+existing envelope. Only clients using it receive social refresh events.
 No changes to:
 - `config.json` action keys;
 - request JSON fields or response envelope, including newline framing;

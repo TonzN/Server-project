@@ -19,3 +19,6 @@ server4/users.json
 **/infisical.json
 *.pem
 *.key
+.logs/
+/build/
+/dist/

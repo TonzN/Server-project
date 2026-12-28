@@ -14,6 +14,7 @@ endringer, sjekk `git diff` før du fortsetter.
 
 | Jeg vil | Kjør i PowerShell | Hva skjer på Ubuntu? |
 | --- | --- | --- |
+| Åpne den nye klienten | `.\dist\SuperApp-0.2.0.exe` eller `.\.venv\Scripts\python.exe -m client` | Kobler til ved innlogging. Se [klientguiden](client/README.md). |
 | Teste en liten endring raskt | `.\.venv\Scripts\python.exe tests/server4_report.py` | Ingenting. Testene som krever Ubuntu hoppes over. |
 | Teste alt, inkludert database og innlogging | `python run_server.py --test` | Tester en midlertidig kopi. Den installerte serveren kan kjøre samtidig. |
 | Sjekke SSH og installerte Python-moduler | `python run_server.py --check` | Leser installert kode. Sjekker verken nye lokale endringer, database eller om serveren kjører. |
@@ -74,7 +75,7 @@ For rå testutskrift kan du fortsatt kjøre
 
 ## 3. Starte og prøve med egen klient
 
-**Neste ordinære oppstart bruker den separate databasen `server4_dev`.**
+**Server 4 bruker den separate databasen `server4_dev`.**
 Gamle testkontoer og meldinger er ikke kopiert. Registrer en ny testkonto.
 Ny JWT-nøkkel betyr ny innlogging. Bruk `--test` for midlertidige data.
 
@@ -85,6 +86,32 @@ utvikling. Se [driftsguiden](server4/docs/drift.md) for tilgang og feilsøking.
 2. Kjør `python run_server.py`. Vent på `WebSocket Server running on ws://127.0.0.1:8765`.
 3. La vinduet stå åpent. Bruk klienten din for å prøve funksjonen.
 4. Når du endrer koden igjen, lagre, stopp med Ctrl+C og start på nytt. Det er ingen løpende synkronisering.
+
+Bruk [SuperApp 0.2.0](client/README.md) for venner, gruppechatter og servere.
+Den tidligere PyQt-klienten i `super server app/Server-project` bruker allerede
+`wss://vps-5510.onecom-cloud.one/ws`. Kjør `python main.py` fra klientmappen.
+Du trenger ingen tunnel. Se [testen av klienten](server4/docs/drift.md).
+
+### Følg serverloggen
+
+Kjør `python run_server.py --logs` fra prosjektmappen. På Windows åpnes
+et eget terminalvindu med de 40 siste hendelsene og nye hendelser fortløpende.
+Bruk `python run_server.py --follow-logs` for å bli i samme vindu.
+Begge kommandoene leser loggen over SSH uten å synkronisere eller starte
+serveren. Ctrl+C i loggvinduet stopper bare visningen.
+
+| Hendelse | Hva betyr den? |
+| --- | --- |
+| `connection_opened` | WebSocket er tilkoblet. Brukeren er ennå ikke logget inn. |
+| `registration_created` | Kontoen er opprettet. Se etter `login_accepted` etterpå. |
+| `registration_duplicate` | Brukernavnet finnes allerede. Velg innlogging. |
+| `registration_denied` | Tilkoblingens token ble avvist. Åpne klienten på nytt. |
+| `registration_failed` | Serveren fikk ikke lagret kontoen. |
+| `login_denied` | Innlogging ble avvist. Kontoer fra Server 3 finnes ikke automatisk på Server 4. |
+| `login_accepted` | Serveren har godkjent økten. |
+| `connection_closed` | Forbindelsen er avsluttet. |
+
+### Valgfri SSH-tunnel for andre klienter
 
 Adressen 127.0.0.1 i serverloggen viser til Ubuntu. For å bruke en lokal
 klient som støtter en valgfri WebSocket-adresse, åpne et annet PowerShell-vindu

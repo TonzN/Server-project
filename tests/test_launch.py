@@ -14,6 +14,23 @@ from tools.prepare import install
 
 
 class LaunchTests(unittest.TestCase):
+    def test_follow_logs(self) -> None:
+        """Watching the log must never install or launch a server."""
+        with patch.object(sys, "argv", ["run_server.py", "--follow-logs"]), \
+             patch.object(run_server, "ssh", return_value=0) as ssh:
+            self.assertEqual(run_server.main(), 0)
+            ssh.assert_called_once_with("exec tail -n 40 -F -- .logs/server4.log", tty=True)
+
+    def test_logs_window(self) -> None:
+        """Windows opens an independent console for the read-only viewer."""
+        with patch.object(sys, "argv", ["run_server.py", "--logs"]), \
+             patch.object(sys, "platform", "win32"), \
+             patch.object(run_server.subprocess, "CREATE_NEW_CONSOLE", 16, create=True), \
+             patch.object(run_server.subprocess, "Popen") as spawn:
+            self.assertEqual(run_server.main(), 0)
+            spawn.assert_called_once_with([sys.executable, str(run_server.ROOT / "run_server.py"),
+                                           "--follow-logs"], creationflags=16)
+
     def test_bundle(self) -> None:
         """Verify local state and credentials files are excluded from transfers."""
         with zipfile.ZipFile(io.BytesIO(run_server.bundle(run_server.ROOT))) as archive:

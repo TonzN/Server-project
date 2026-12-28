@@ -30,6 +30,11 @@ def bundle(root: Path) -> bytes:
                 if "__pycache__" not in path.parts and not path.is_symlink():
                     archive.write(path, path.relative_to(root))
         archive.write(root / "server4/config.json", "server4/config.json")
+        for module in ("__init__", "contracts", "transport", "state"):
+            path = root / "client" / (module + ".py")
+            archive.write(path, path.relative_to(root))
+        for path in (root / "server4/migrations").glob("*.sql"):
+            archive.write(path, path.relative_to(root))
         archive.write(root / "run_server.py", "run_server.py")
         archive.write(root / "tools/prepare.py", "tools/prepare.py")
         archive.write(root / "tools/infisical_setup.py", "tools/infisical_setup.py")
@@ -67,10 +72,22 @@ def main() -> int:
     """Run tests before installing, then attach to the remote foreground process."""
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--logs", action="store_true", help="Follow server events in a new Windows terminal")
+    modes.add_argument("--follow-logs", action="store_true", help="Follow server events in this terminal")
     modes.add_argument("--check", action="store_true", help="Check installed imports only")
     modes.add_argument("--test", action="store_true", help="Test local code on Ubuntu without installing")
     modes.add_argument("--connect-infisical", action="store_true", help="Connect Ubuntu to Infisical EU")
     args = parser.parse_args()
+    if args.logs and sys.platform == "win32":
+        subprocess.Popen([sys.executable, str(ROOT / "run_server.py"), "--follow-logs"],
+                         creationflags=subprocess.CREATE_NEW_CONSOLE)
+        return 0
+    if args.logs or args.follow_logs:
+        print("Server 4 | Direkte logg fra Ubuntu | Ctrl+C lukker bare loggen", flush=True)
+        try:
+            return ssh("exec tail -n 40 -F -- .logs/server4.log", tty=True)
+        except KeyboardInterrupt:
+            return 0
     if args.connect_infisical:
         return connect_infisical()
     if args.check:

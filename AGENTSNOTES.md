@@ -1,6 +1,6 @@
 # Server 4 handoff
 
-Branch `dev-build`. Phase 3 in progress. See [TODO](TODO.md) for
+Branch `dev-build`. Phase 4 social features deployed on one.com. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
 
@@ -13,8 +13,16 @@ incremental changes and prior approval for architecture decisions.
 | DM and group state | group_manager.py | [Room ownership](server4/docs/room-refactor.md) |
 | Delivery and history | message_manager.py | [Compatibility](server4/docs/compatibility.md) |
 | Sessions, SQL, pools | database_manager.py, db_pool_manager.py | [Contracts](server4/docs/data-contracts.md) |
+| Friends, spaces, invites, channels | social_manager.py, migrations/001_social.sql | [Social contract](server4/docs/phase4.md) |
+
+New PyQt6 desktop app lives in [client/](client/README.md). Run from repo
+root with `python -m client`. Keep the old main checkout and EXE intact.
+Windows build: `python -m tools.build_client` writes a versioned EXE to dist/.
+Run `python -m unittest client.test_auth -v` for the separate English login and registration forms.
 
 - Run from repo root. loads.py uses relative paths. Tests live in tests/.
+- `python run_server.py --logs` opens a separate Windows log viewer. Use
+  `--follow-logs` in the current terminal. Both are read-only.
 - Latest fixes cover auth_user injection, Python 3.10 syntax and startup via
   the configured pool. Importing server_manager no longer starts a listener.
 - `python run_server.py --test` runs local code on Ubuntu using a temporary
@@ -22,11 +30,11 @@ incremental changes and prior approval for architecture decisions.
   Grouped test output lives in tests/server4_report.py.
   See [Norwegian workflow guide](ARBEIDSFLYT.md) for manual checks.
 - `python run_server.py` tests, replaces ~/Server-project-dev/server4 and
-  launches via SSH. Preserve remote users.json and user_count. The running
-  pre-upgrade copy can still share DB and port with Server 3. New launches
-  use server4_dev. Leave ~/Server-project intact. See [operations](server4/docs/drift.md).
+  launches via SSH. Preserve remote users.json and user_count. Server 4 uses
+  server4_dev and shares port 8765 with Server 3. Leave ~/Server-project intact.
+  See [operations](server4/docs/drift.md).
 - Dispatch awaits results only when needed. get_id returns #id. Group history
   takes [group] after join. See [contracts](server4/docs/data-contracts.md).
 - Disconnect cleanup is socket-specific. See [reconnect tests and lifecycle](server4/docs/room-refactor.md).
-- Infisical EU readback, DB role and JWT verified on a temporary copy.
-  Next check the real client and TLS after a normal launch. See [December log](server4/docs/2026-12-28.md).
+- Verified Infisical EU, external WSS and PyQt on 2026-12-29.
+  See [migration and client tests](server4/docs/drift.md).

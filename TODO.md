@@ -2,11 +2,19 @@
 
 ## Next development tasks
 
+- [x] Deploy migration 001 and test two new PyQt clients over external WSS.
+- [x] Add persistent friend requests, friendships, group and server invites,
+      text channels, membership roles, direct messages and paged history.
+- [ ] Prioritize ownership transfer, moderation, blocking, notification settings,
+      unread markers, reconnect and renewal of expired sessions.
+- [ ] Decide how the new friend inbox should interoperate with legacy DMs.
+- [ ] Test the packaged client end to end and plan signed distribution.
+
 - [x] Resolve get_id, add group history and verify async routing for all actions.
 - [x] Consolidate chat, account, room and response contracts and remove unused dependencies.
 - [x] Exercise aborted logout, delayed cleanup, duplicate login and listener shutdown.
-- [ ] Verify get_id and group history with the actual client. Review naming
-      collisions across legacy group and DM queries before deployment.
+- [x] Verify get_id and group history through the PyQt client request queue.
+- [ ] Review naming collisions across legacy group and DM queries before deployment.
 - [x] Test WebSocket login, invalid packets, disconnect cleanup, direct messages,
       group delivery and offline handling.
 - [x] Persist security_mode and use the receiving WebSocket for set_user.
@@ -24,6 +32,8 @@
 - [x] Verify Infisical EU readback and disable temporary writer access (No Access).
 - [ ] Schedule reader credential rotation and verify the replacement before revocation.
 - [ ] Coordinate old shared DB password and JWT rotation with stable Server 3.
-- [ ] Confirm external TLS and real-client routing. Nginx config was inspected only.
-- [ ] Plan versioned migrations, username uniqueness, admin bootstrap and restore drills.
+- [x] Confirm external TLS and real-client routing via /ws on 2026-12-29.
+- [x] Owner confirmed the Windows release works with Server 4 on 2026-12-29.
+      The automated PyQt test ran from source.
+- [ ] Automate future migrations, enforce unique usernames and plan admin bootstrap and restore drills.
 - [ ] Agree on limits, load targets, monitoring and release automation before rollout.

@@ -2,6 +2,8 @@
 
 [**Norsk guide for utvikling, testing og synkronisering**](ARBEIDSFLYT.md)
 
+[SuperApp 0.2.0 – Windows-klient](client/README.md) · [Venner, private grupper og kanaler](server4/docs/phase4.md)
+
 [Endringslogg 18.–28. desember 2026](server4/docs/2026-12-28.md) · [Dev blog — Getting back into global chat](blog/28-12-2026.md)
 
 Development on `dev-build` targets **[Server 4](server4/README.md)**, a Python

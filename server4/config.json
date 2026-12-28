@@ -8,6 +8,7 @@
     },
     "user_count": 9,
     "function_keys": {
+        "social": "social",
         "veus": "verify_user",
         "ping": "ping",
         "set_user": "set_client",
@@ -28,6 +29,7 @@
         "leave_group_chat": "leave_group_chat"
     },
     "async_function_keys": {
+        "social": "social",
         "kill_server": "kill_server",
         "veus": "verify_user",
         "set_user": "set_client",

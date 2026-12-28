@@ -3,6 +3,8 @@ import asyncio
 import inspect
 import secrets
 import json
+import logging
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -17,6 +19,38 @@ import group_manager as groups
 from data_contracts import RequestPacket, build_session_profile
 from request_manager import join_group_chat, leave_group_chat, ping
 from security_manager import get_permission_level
+
+
+class EventLogTests(unittest.TestCase):
+    def test_client_state(self) -> None:
+        """Clear revoked history and discard a late reply from the previous channel."""
+        from client.state import State
+        state = State("ada")
+        state.select("channel", channel=1)
+        page = {"posts": [{"id": 1}], "more": False}
+        self.assertTrue(state.history(1, page, False))
+        state.update({"links": [], "invites": [], "spaces": []})
+        self.assertFalse(state.history(1, page, False))
+        self.assertEqual(state.posts, [])
+
+    def test_event_file(self) -> None:
+        """Rotate the log and exclude unrelated library messages."""
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / ".logs"
+            handler = server.event_log(folder)
+            log = logging.Logger("fixture")
+            log.addHandler(handler)
+            try:
+                log.info("event=connection_opened")
+                handler.doRollover()
+                log.warning("unrelated diagnostic")
+                log.info("event=registration_created")
+            finally:
+                handler.close()
+            current = (folder / "server4.log").read_text()
+            self.assertIn("registration_created", current)
+            self.assertNotIn("unrelated", current)
+            self.assertIn("connection_opened", (folder / "server4.log.1").read_text())
 
 
 class SessionTests(unittest.TestCase):

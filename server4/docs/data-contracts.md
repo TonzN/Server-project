@@ -1,5 +1,7 @@
 # Server 4 data contracts
 
+See [social actions and structured replies](phase4.md) for the new desktop client.
+
 All examples are descriptive of the **Server 3-compatible implementation**.
 They are not invitations to send arbitrary server-internal objects.
 
