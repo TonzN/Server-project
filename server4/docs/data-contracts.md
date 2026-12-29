@@ -1,7 +1,7 @@
 # Server 4 data contracts
 
 For registration and login, include [data.client_version](authentication.md)
-in each credential payload. Minimum supported client version is 0.2.2. Successful `set_user` replies now carry a fresh token. See [rotation and read positions](session-and-unread.md).
+in each credential payload. Minimum supported client version is 0.2.3. Successful `set_user` replies now carry a fresh token. See [rotation and read positions](session-and-unread.md).
 
 See [social actions and structured replies](phase4.md) for the new desktop client.
 

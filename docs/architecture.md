@@ -1,6 +1,6 @@
 # SuperApp system architecture
 
-This guide follows **SuperApp 0.2.2** and **Server 4** on `dev-build`. It covers what happens between opening the Windows client, joining a conversation, sending a message and signing out.
+This guide follows **SuperApp 0.2.3** and **Server 4** on `dev-build`. It covers what happens between opening the Windows client, joining a conversation, sending a message and signing out.
 
 [Overview](#system-overview) · [Desktop](#desktop-client) · [Login](#connection-and-identity) · [Messages](#one-message-from-end-to-end) · [Data](#postgresql-model) · [Permissions](#access-rules) · [Operations](#deployment-and-recovery)
 
@@ -181,6 +181,10 @@ See the [social action reference](../server4/docs/phase4.md) for the operation n
 **Configuration.** [loads.py](../server4/loads.py) reads settings once per process. The configured service uses a local machine identity to read database settings and a JWT secret from Infisical EU. A failed configured lookup stops startup. The desktop never needs this identity. Runtime values and release signing credentials stay outside Git.
 
 **Schema and startup.** The maintainer applies versioned SQL separately with a schema owner. The service does not migrate the live database on startup. The launcher tests a staged copy in a disposable PostgreSQL cluster before replacing the installed directory. It retains the previous directory. A code rollback and a database restore are different operations. Verify schema compatibility and backups before either.
+
+**Management.** The [Windows operator app](../server4/README.md#windows-control-panel) runs a fixed probe through authenticated SSH. The private Unix socket returns live presence from the service process. Ubuntu counters cover the whole VPS. Neither presence nor administration uses a new public endpoint.
+
+**Message changes.** [Migration 003](../server4/migrations/003_message_changes.sql) adds edited and deleted flags and a deletion audit table. See [authorization and invalidations](../server4/docs/phase4.md#message-changes).
 
 **Monitoring.** `python run_server.py --logs` follows the restricted rotating event log over SSH. Start with `server_ready`, `connection_opened`, `client_update_required`, `login_denied` and `login_accepted`. An open socket alone does not indicate a successful login. Keep credentials, tokens, profile rows and conversation contents out of diagnostic reports.
 

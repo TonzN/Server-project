@@ -286,6 +286,8 @@ class Window(QMainWindow):
             self.read_timer.start()
             self.render()
         elif event in ("social_event", "chat"):
+            if info.get("event") == "changed":
+                self.reload_change(info)
             if not self.refresh.isActive():
                 self.refresh.start()
         elif event == "denied":
@@ -323,8 +325,17 @@ class Window(QMainWindow):
             self.last_read[info["stream"]] = info["mid"]
             self.pending_read = None
             self.sync()
+        elif op in ("edit", "delete"):
+            if info["generation"] == self.state.generation:
+                self.reload_change(data)
+            self.sync()
         elif op in ("history", "global_history"):
-            if self.state.history(info["generation"], data, info["older"]):
+            if "changed" in info:
+                if info["generation"] == self.state.generation:
+                    replacements = {p["id"]: p for p in data["posts"]}
+                    self.state.posts = [replacements.get(p["id"], p) for p in self.state.posts]
+                    self.show_posts(False)
+            elif self.state.history(info["generation"], data, info["older"]):
                 self.show_posts(info["older"])
         elif op in ("send", "global_send"):
             if info["generation"] == self.state.generation:
@@ -607,6 +618,35 @@ class Window(QMainWindow):
             self.worker.submit("global_send" if self.state.page == "global" else "send",
                                dict(self.state.target, body=text), generation=self.state.generation, draft=text)
 
+    def reload_change(self, info: dict) -> None:
+        """Re-fetch a loaded row even when it predates the newest page."""
+        s = self.state
+        if (s.page == "global") != info["public"] or not any(p["id"] == info["id"] for p in s.posts):
+            return
+        self.worker.submit("global_history" if info["public"] else "history",
+                           dict(s.target, before=info["id"] + 1), generation=s.generation,
+                           changed=info["id"])
+
+    def modify(self, op: str, msg: dict) -> None:
+        """Keep a modal dialog bound to its original conversation."""
+        s = self.state
+        generation = s.generation
+        payload = dict(s.target or {"global": True}, id=msg["id"])
+        if op == "edit":
+            text, ok = QInputDialog.getMultiLineText(self, "Edit message", "Message", msg["body"])
+            if not ok or text.strip() == msg["body"]:
+                return
+            if not 1 <= len(text.strip()) <= 4000:
+                self.notice("Enter between 1 and 4,000 characters.")
+                return
+            payload["body"] = text.strip()
+        elif QMessageBox.question(self, "Delete message?", "Remove this message for everyone?",
+                                  QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                  QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        if self.worker and self.state is s and s.generation == generation:
+            self.worker.submit(op, payload, generation=generation)
+
     def load(self, older: bool = False) -> None:
         """Fetch one ordered page with a conversation generation."""
         s = self.state
@@ -633,8 +673,18 @@ class Window(QMainWindow):
             stamp = ""
             if msg["sent"] and self.settings.value("time", True, type=bool):
                 stamp = "    ·    " + datetime.fromisoformat(msg["sent"]).astimezone().strftime("%d.%m  %H:%M")
-            entry.addWidget(label(msg["author"] + stamp, "online" if msg["author"] == self.state.user else "muted"))
-            body = label(msg["body"])
+            own = msg["author"] == self.state.user
+            header, controls = panel(horizontal=True)
+            if msg.get("edited"):
+                stamp += "    ·    Edited"
+            controls.addWidget(label(msg["author"] + stamp, "online" if own else "muted"), 1)
+            if own and not msg.get("deleted"):
+                for op in ("edit", "delete"):
+                    action = button(op.title(), partial(self.modify, op, msg))
+                    action.setStyleSheet("padding: 3px 8px; background: #30364a; font-size: 12px")
+                    controls.addWidget(action)
+            entry.addWidget(header)
+            body = label("Message deleted", "muted") if msg.get("deleted") else label(msg["body"])
             body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             entry.addWidget(body)
             rows.addWidget(line)

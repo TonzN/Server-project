@@ -1,0 +1,22 @@
+[Unit]
+Description=SuperApp Server 4 development WebSocket server
+Wants=network-online.target
+After=network-online.target postgresql.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=administrator
+WorkingDirectory=/home/administrator/Server-project-dev
+ExecStart=/usr/bin/flock -n -F .server4.lock /home/administrator/venv/bin/python -Bu server4/server_manager.py
+Restart=on-failure
+RestartSec=8
+KillSignal=SIGINT
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

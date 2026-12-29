@@ -130,7 +130,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         while True:
             payload, tag = json.loads(await asyncio.wait_for(ws.recv(), 4))["data"]
             if tag == "social_event":
-                self.assertEqual(payload, {"event": "refresh"})
+                if payload.get("event") == "changed":
+                    self.assertEqual(set(payload), {"event", "public", "id"})
+                else:
+                    self.assertEqual(payload, {"event": "refresh"})
                 continue
             self.assertEqual(tag, "reply")
             if error:
@@ -214,6 +217,71 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.social(b, "sync"))["spaces"][0]["id"], sid)
         await self.social(b, "leave", space=sid)
         await self.social(b, "history", "forbidden", channel=cid)
+
+    async def test_presence(self) -> None:
+        """A local owner-only socket exposes just live names and session age."""
+        from operations import presence_socket
+        folder = self.root / "operations"
+        path = folder / "online.sock"
+        await self.register("ada")
+        async with presence_socket(folder):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            reader, writer = await asyncio.open_unix_connection(str(path))
+            try:
+                users = json.loads(await asyncio.wait_for(reader.read(), 3))
+                self.assertEqual(set(users[0]), {"name", "seconds"})
+                self.assertEqual(users[0]["name"], "ada")
+            finally:
+                writer.close()
+                await writer.wait_closed()
+        self.assertFalse(path.exists())
+
+    async def test_message_changes(self) -> None:
+        """Authorize author and conversation, clear unread, and audit without content."""
+        a, b = await self.register("ada"), await self.register("bob")
+        await self.social(a, "request", user="bob")
+        await self.social(b, "accept", user="ada")
+        await self.social(a, "create", kind="server", name="test")
+        space = (await self.social(a, "sync"))["spaces"][0]
+        cid = space["channels"][0]["id"]
+        await self.social(a, "invite", space=space["id"], user="bob")
+        await self.social(b, "join", space=space["id"])
+        mid = (await self.social(a, "send", user="bob", body="original"))["id"]
+        await self.social(b, "delete", "forbidden", user="ada", id=mid)
+        await self.social(a, "delete", "forbidden", channel=cid, id=mid)
+        await self.social(a, "edit", "invalid_data", user="bob", id=mid, body=" ")
+        await self.social(a, "edit", user="bob", id=mid, body="changed")
+        row = (await self.social(b, "history", user="ada"))["posts"][0]
+        self.assertTrue(row["edited"] and row["body"] == "changed")
+        await self.social(a, "delete", user="bob", id=mid)
+        self.assertFalse((await self.social(b, "sync"))["unread"])
+        await self.social(a, "edit", "forbidden", user="bob", id=mid, body="restore")
+        await self.social(a, "delete", "forbidden", user="bob", id=mid)
+        post = (await self.social(a, "send", channel=cid, body="fixture"))["id"]
+        await self.social(b, "edit", "forbidden", channel=cid, id=post, body="no")
+        await self.social(a, "edit", channel=cid, id=post, body="yes")
+        await self.social(a, "delete", channel=cid, id=post)
+        self.assertTrue((await self.social(b, "history", channel=cid))["posts"][0]["deleted"])
+        self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM posts WHERE body='' AND deleted"), 2)
+        self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM deletion_audit"), 2)
+
+    async def test_global_changes(self) -> None:
+        """Require global membership and ownership, with no text after deletion."""
+        a, b = await self.register("ada"), await self.register("bob")
+        await db.db_add_message(["ada", "global", "original"])
+        mid = await self.pool.fetchval("SELECT message_id FROM messages")
+        target = {"global": True, "id": mid}
+        await self.social(a, "delete", "forbidden", **target)
+        for c in (a, b):
+            await self.call(c, "join_group_chat", ["global"])
+        await self.social(b, "delete", "forbidden", **target)
+        await self.social(a, "edit", body="changed", **target)
+        self.assertEqual((await self.social(b, "global_history"))["posts"][0]["body"], "changed")
+        await self.social(a, "delete", **target)
+        row = (await self.social(b, "global_history"))["posts"][0]
+        self.assertTrue(row["deleted"] and row["body"] == "")
+        self.assertFalse((await self.social(b, "sync"))["unread"])
+        self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM deletion_audit"), 1)
 
     async def test_unread(self) -> None:
         """Private cursors survive reconnect and cannot cross conversation boundaries."""
@@ -332,7 +400,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_client_version(self) -> None:
         """Reject absent, outdated and malformed versions before any database changes."""
-        for version in (None, "0.2.0", "0.2.1", "invalid"):
+        for version in (None, "0.2.0", "0.2.1", "0.2.2", "invalid"):
             ws, token = await self.connect()
             data = dict(username="test", password="fixture-only")
             if version is not None:

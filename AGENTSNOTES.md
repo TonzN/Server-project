@@ -1,7 +1,7 @@
 # Server 4 handoff
 
 Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
-0.2.2 and migration 002 deployed on one.com. Verified external WSS and renewal.
+0.2.3 requires migration 003 and updated grants. See [message changes](server4/docs/phase4.md#message-changes).
 Windows upgrade checked with the 0.2.1 Qt source and the cached EXE launcher. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
@@ -21,9 +21,10 @@ New PyQt6 desktop app lives in [client/](client/README.md). Run from repo
 root with `python -m client`. Keep the old main checkout and EXE intact.
 Windows build: `python -m tools.build_client` writes a versioned EXE to dist/.
 Run `python -m unittest client.test_auth client.test_updates -v` for desktop tests.
-Minimum 0.2.2. Migration 002 and private positions.key required.
+Minimum 0.2.3. Migrations 001–003 and private positions.key required.
 See [session and unread rules](server4/docs/session-and-unread.md). See [signed update workflow](client/README.md) before releasing.
 
+- Operator EXE: python -m tools.build_panel. See server_panel.py and tools/panel_*.py.
 - Run from repo root. loads.py uses relative paths. Tests live in tests/.
 - `python run_server.py --logs` opens a separate Windows log viewer. Use
   `--follow-logs` in the current terminal. Both are read-only.
@@ -34,7 +35,7 @@ See [session and unread rules](server4/docs/session-and-unread.md). See [signed 
   Grouped test output lives in tests/server4_report.py.
   See [Norwegian workflow guide](ARBEIDSFLYT.md) for manual checks.
 - `python run_server.py` tests, replaces ~/Server-project-dev/server4 and
-  launches via SSH. Preserve remote users.json and user_count. Server 4 uses
+  starts server4.service via SSH. Stop it first in [the panel](server4/README.md#windows-control-panel). Preserve remote users.json and user_count. Server 4 uses
   server4_dev and shares port 8765 with Server 3. Leave ~/Server-project intact.
   See [operations](server4/docs/drift.md).
 - Dispatch awaits results only when needed. get_id returns #id. Group history

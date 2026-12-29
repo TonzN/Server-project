@@ -2,6 +2,11 @@
 
 ## Next development tasks
 
+- [x] Add SSH-gated operator views, current presence and VPS measurements.
+- [x] Support editing and deleting owned messages with encrypted deletion references.
+
+- [x] Install Server 4 under systemd and verify the Windows SSH control panel.
+
 - [x] Deploy migration 001 and test two new PyQt clients over external WSS.
 - [x] Add persistent friend requests, friendships, group and server invites,
       text channels, membership roles, direct messages and paged history.
@@ -9,7 +14,7 @@
 - [ ] Review existing message and profile storage, proxy logs, backups and key recovery separately.
 - [ ] Prioritize ownership transfer, moderation, blocking and reconnect.
 - [ ] Decide how the new friend inbox should interoperate with legacy DMs.
-- [x] Add signed, consent-based Windows updates and enforce client version 0.2.2.
+- [x] Add signed, consent-based Windows updates and enforce client version 0.2.3.
 - [x] Keep server and private group sidebars separate from the S4 home menu.
 - [x] Verify the published 0.2.1 → 0.2.2 updater and cached Windows launch.
 - [ ] Check native Windows notification display with notifications enabled on a test PC.

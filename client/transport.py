@@ -24,7 +24,7 @@ async def session(url: str, user: str, password: str, register: bool,
             while True:
                 value, label = unpack(await ws.recv())
                 if label in ("social_event", "chat"):
-                    emit(label, {})
+                    emit(label, value if label == "social_event" and isinstance(value, dict) else {})
                 else:
                     return value, label
 
@@ -86,9 +86,9 @@ async def session(url: str, user: str, password: str, register: bool,
                         task.cancel()
                 await asyncio.gather(waiting, incoming, return_exceptions=True)
             if not incoming.cancelled():
-                _, label = unpack(incoming.result())
+                value, label = unpack(incoming.result())
                 if label in ("social_event", "chat"):
-                    emit(label, {})
+                    emit(label, value if label == "social_event" and isinstance(value, dict) else {})
             if waiting.cancelled():
                 continue
             command = waiting.result()

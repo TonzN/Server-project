@@ -46,7 +46,7 @@ Den første registrerte brukeren får rollen basic. Ingen får admin automatisk.
 Kjør bare SQL-filen ved opprettelse av en tom database.
 
 Ved bytte av JWT-nøkkel må klientene logge inn på nytt. Stopp gammel
-instans med Ctrl+C før oppstart. Server 3 og Server 4 deler fortsatt port 8765.
+instans med **Stop server** i [kontrollpanelet](../README.md#windows-control-panel) før oppstart. Server 3 og Server 4 deler fortsatt port 8765.
 
 ## Status på one.com 28. desember 2026
 

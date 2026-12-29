@@ -47,6 +47,32 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(len(self.window.centralWidget().findChildren(QLineEdit)), 2)
         self.worker.assert_not_called()
 
+    def test_edit_delete(self) -> None:
+        """Offer controls only on live own posts and require deletion confirmation."""
+        w = self.window
+        w.worker = self.worker.return_value
+        w.state = State("ada")
+        w.navigate("global")
+        w.state.posts = [dict(author=user, body="fixture", id=i, sent=None, deleted=i == 3)
+                         for i, user in enumerate(["ada", "bob", "ada"], 1)]
+        w.show_posts(False)
+        self.app.processEvents()
+        w.worker.submit.reset_mock()
+        with patch("client.window.QInputDialog.getMultiLineText", return_value=("change", True)):
+            self.click("Edit")
+        w.worker.submit.assert_called_once_with("edit", {"global": True, "id": 1, "body": "change"},
+                                                generation=w.state.generation)
+        from PyQt6.QtWidgets import QMessageBox
+        with patch("client.window.QMessageBox.question", return_value=QMessageBox.StandardButton.Cancel):
+            self.click("Delete")
+        self.assertEqual(w.worker.submit.call_count, 1)
+        with patch("client.window.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+            self.click("Delete")
+        w.worker.submit.assert_called_with("delete", {"global": True, "id": 1}, generation=w.state.generation)
+        w.receive("social_event", {"event": "changed", "public": True, "id": 1})
+        w.worker.submit.assert_called_with("global_history", {"before": 2}, generation=w.state.generation,
+                                           changed=1)
+
     def test_notifications(self) -> None:
         """A hidden chat stays unread and a visible one only acknowledges loaded rows."""
         w = self.window

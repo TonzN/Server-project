@@ -1,0 +1,238 @@
+"""Windows operations panel for the installed Server 4 service."""
+from datetime import datetime
+import subprocess
+import sys
+
+from PyQt6.QtCore import Qt, QThread, QTimer
+from PyQt6.QtGui import QIcon
+from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox,
+                             QPushButton, QTreeWidget,
+                             QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from run_server import ROOT
+from tools.panel_ssh import request
+from tools.panel_views import Views
+
+STYLE = """
+QWidget {background:#10141e;color:#edf1fb;font:10pt 'Segoe UI'}
+QLabel#title {font:700 19pt 'Segoe UI'}
+QLabel#heading {font:600 12pt 'Segoe UI'}
+QLabel#sub {color:#a9b5c9}
+QFrame#summary,QTreeWidget,QPlainTextEdit {background:#191f2e;border:1px solid #2c3448;border-radius:9px;padding:9px}
+QFrame#summary QLabel {background:transparent}
+QTreeWidget::item {height:26px}
+QTreeWidget::item:selected {background:#32416a}
+QHeaderView::section {background:#191f2e;color:#a9b5c9;padding:5px;border:0;text-align:left}
+QPlainTextEdit {font:10pt Consolas}
+QPushButton {background:#303952;border:0;border-radius:6px;padding:9px 18px;font-weight:600}
+QPushButton#start {background:#534ccc}
+QPushButton#stop {background:#943c50}
+QPushButton:hover {border:1px solid #c4caff;padding:8px 17px}
+QPushButton:disabled {background:#252c40;color:#7d899f}
+QTabWidget::pane {border:0;padding-top:10px}
+QTabBar::tab {padding:10px 15px;color:#a9b5c9;background:#10141e;border-bottom:2px solid #303952}
+QTabBar::tab:selected {color:#ffffff;border-bottom:2px solid #948aff;background:#1d2435}
+QLineEdit {background:#191f2e;border:1px solid #303952;border-radius:6px;padding:8px}
+QSplitter::handle {background:#10141e}
+"""
+
+
+class Operation(QThread):
+    def __init__(self, action: str) -> None:
+        """Run one serialized SSH operation off the UI thread."""
+        super().__init__()
+        self.action = action
+        self.report = None
+        self.failure = "Could not read server status. Check SSH and your network."
+
+    def run(self) -> None:
+        """Keep diagnostic details on the host."""
+        try:
+            self.report = request(self.action)
+        except subprocess.TimeoutExpired:
+            self.failure = "SSH timed out. Refresh to verify the current state."
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if self.action != "status":
+                self.failure = "Could not confirm the operation. Refresh to check server status."
+
+
+class Panel(QWidget):
+    def __init__(self) -> None:
+        """Build the service, database and event views."""
+        super().__init__()
+        self.job = None
+        self.closing = False
+        self.setWindowIcon(QIcon(str(ROOT / "client/superapp.svg")))
+        self.setWindowTitle("Server 4  ·  Control panel")
+        self.setMinimumSize(870, 510)
+        self.resize(1120, 690)
+        self.setStyleSheet(STYLE)
+        page = QVBoxLayout(self)
+        page.setContentsMargins(24, 20, 24, 18)
+        page.setSpacing(14)
+        top = QHBoxLayout()
+        page.addLayout(top)
+        title = QLabel("Server 4")
+        title.setObjectName("title")
+        top.addWidget(title)
+        host = QLabel("   Ubuntu   /   one.com   /   Development")
+        host.setObjectName("sub")
+        top.addWidget(host)
+        top.addStretch()
+        self.refresh = QPushButton("Refresh")
+        self.start = QPushButton("Start server")
+        self.stop = QPushButton("Stop server")
+        self.start.setObjectName("start")
+        self.stop.setObjectName("stop")
+        for item in (self.refresh, self.start, self.stop):
+            top.addWidget(item)
+        self.refresh.clicked.connect(lambda: self.submit())
+        self.start.clicked.connect(lambda: self.submit("start"))
+        self.stop.clicked.connect(self.confirm_stop)
+        summary = QFrame()
+        summary.setObjectName("summary")
+        page.addWidget(summary)
+        row = QHBoxLayout(summary)
+        self.service, self.listener, self.database = QLabel(), QLabel(), QLabel()
+        self.users = QLabel()
+        for name, value in [("Service", self.service), ("WebSocket · 8765", self.listener),
+                            ("PostgreSQL · Server 4", self.database), ("Online users", self.users)]:
+            section = QVBoxLayout()
+            caption = QLabel(name)
+            caption.setObjectName("sub")
+            section.addWidget(caption)
+            section.addWidget(value)
+            row.addLayout(section, 1)
+        self.detail = QLabel()
+        self.detail.setObjectName("sub")
+        page.addWidget(self.detail)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Database / table", "Sessions", "Server 4"])
+        self.tree.setColumnWidth(0, 229)
+        self.tree.setColumnWidth(1, 80)
+        self.views = Views(self.tree)
+        page.addWidget(self.views, 1)
+        self.note = QLabel()
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
+        page.addWidget(self.note)
+        self.timer = QTimer(self, interval=7000)
+        self.timer.timeout.connect(self.submit)
+        self.unknown()
+        self.submit()
+
+    def unknown(self) -> None:
+        """Never display stale connection information as current."""
+        for label in (self.service, self.listener, self.database, self.users):
+            self.status(label, "Unknown", False)
+        self.detail.setText("Waiting for service information")
+        self.tree.clear()
+        self.views.display({})
+        self.start.setEnabled(False)
+        self.stop.setEnabled(False)
+
+    @staticmethod
+    def status(label: QLabel, text: str, good: bool) -> None:
+        """Pair each status color with an explicit label."""
+        color = "#65ddba" if good else "#ffc376"
+        label.setStyleSheet(f"color:{color};font:600 13pt 'Segoe UI'")
+        label.setText("●  " + text)
+
+    def confirm_stop(self) -> None:
+        """Require a deliberate confirmation before disconnecting clients."""
+        self.timer.stop()
+        choice = QMessageBox.question(self, "Stop Server 4?",
+                                      "Connected clients will be disconnected. Stop Server 4?",
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                      QMessageBox.StandardButton.Cancel)
+        if choice == QMessageBox.StandardButton.Yes:
+            self.submit("stop")
+        else:
+            self.timer.start()
+
+    def submit(self, action: str = "status") -> None:
+        """Do not overlap polling, start and stop operations."""
+        if self.job or self.closing:
+            return
+        self.timer.stop()
+        for btn in (self.refresh, self.start, self.stop):
+            btn.setEnabled(False)
+        self.note.setText({"start": "Starting installed version…", "stop": "Stopping server…",
+                           "status": "Checking Ubuntu over SSH…"}[action])
+        self.job = Operation(action)
+        self.job.finished.connect(self.finish)
+        self.job.start()
+
+    def finish(self) -> None:
+        """Restore polling after success or a recoverable transport failure."""
+        job, self.job = self.job, None
+        job.deleteLater()
+        if self.closing:
+            self.close()
+            return
+        self.refresh.setEnabled(True)
+        if job.report is None:
+            self.unknown()
+            self.hide()
+            QMessageBox.warning(None, "Server 4 · Access unavailable", job.failure + "\nVerified SSH access is required.")
+            QApplication.quit()
+            return
+        else:
+            self.display(job.report)
+            if not self.isVisible():
+                self.show()
+        self.timer.start(1500 if job.action == "start" else 7000)
+
+    def display(self, data: dict) -> None:
+        """Show service state separately from port ownership and pool connections."""
+        state = data["state"]
+        active = state == "active"
+        ready = data["ready"]
+        self.status(self.service, state.capitalize(), active)
+        port = "Listening" if ready else "Port occupied" if data["occupied"] else "Not listening"
+        self.status(self.listener, port, ready)
+        self.start.setEnabled(state in ("inactive", "failed") and not data["occupied"])
+        self.stop.setEnabled(state in ("active", "activating"))
+        since = "    ·    Since " + data["since"] if data["since"] else ""
+        self.detail.setText(f"Start on boot: {data['boot'] or 'unknown'}    ·    PID {data['pid'] or '—'}{since}")
+        rows = data["databases"]
+        sessions = sum(row["app"] for row in rows or [])
+        db = f"{sessions} connected" if sessions else "No app sessions"
+        self.status(self.database, db if rows is not None else "Check failed", sessions > 0)
+        self.show_databases(rows)
+        users = data.get("online")
+        self.status(self.users, str(len(users)) if users is not None else "Unknown", users is not None)
+        self.views.display(data)
+        self.note.setText(datetime.now().strftime("Updated %H:%M:%S") +
+                          "    ·    Auto-refresh every 7 seconds    ·    Start runs the installed version")
+
+    def show_databases(self, rows: list | None) -> None:
+        """Preserve expanded groups and show only catalog names and counts."""
+        expanded = {item.text(0): item.isExpanded() for item in
+                    (self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount()))}
+        self.tree.clear()
+        if not rows:
+            QTreeWidgetItem(self.tree, ["Check failed" if rows is None else "No project databases"])
+        for row in sorted(rows or [], key=lambda r: r["name"] != "server4_dev"):
+            tables = row["tables"]
+            title = row["name"] + (f"  ({len(tables)})" if tables is not None else "")
+            parent = QTreeWidgetItem(self.tree, [title, str(row["sessions"]), str(row["app"])])
+            for text in tables or ["Check failed" if tables is None else "No tables"]:
+                child = QTreeWidgetItem(parent, [text])
+                child.setToolTip(0, text)
+            parent.setExpanded(expanded.get(title, True))
+
+    def closeEvent(self, event: object) -> None:
+        """Close only the local window after any pending worker exits."""
+        self.timer.stop()
+        if self.job:
+            self.closing = True
+            self.hide()
+            event.ignore()
+        else:
+            event.accept()
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = Panel()
+    sys.exit(app.exec())

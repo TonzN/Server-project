@@ -43,6 +43,8 @@ SECTIONS = {
         "ping_through_dispatch": "Ping gir pong med riktig tag",
     },
     "Meldinger og historikk": {
+        "message_changes": "Bare eieren kan redigere og slette private meldinger",
+        "global_changes": "Global sletting fjerner tekst og lagrer kryptert revisjon",
         "unread": "Krypterte leseposisjoner for global, gruppe og direktechat",
         "chat": "Direktemeldinger og gruppemeldinger leveres og lagres",
         "dm_send_failure": "Mislykket sending lagrer ingen direktemelding",
@@ -78,6 +80,11 @@ SECTIONS = {
         "report_skip": "Tester som hoppes over telles separat",
     },
     "Oppstart og synkronisering": {
+        "presence": "Online-listen krever privat Unix-sokkel",
+        "panel_auth": "Panelet krever verifisert SSH-nøkkel",
+        "panel_control": "Kontrollpanelet styrer bare Server 4",
+        "panel_log": "Loggvisningen utelater fritekst og sensitive verdier",
+        "panel_catalog": "Tabellfeil holdes adskilt fra aktive forbindelser",
         "bundle": "Lokale brukerdata holdes utenfor opplastingen",
         "install": "Installasjon bevarer serverens brukerdata",
         "no_launch_after_failure": "Feil stopper oppstarten",

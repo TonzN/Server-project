@@ -1,5 +1,24 @@
 # Utvikling og egen testing av Server 4
 
+## Daglig drift uten terminal
+
+Åpne **Server 4 Control Panel** på skrivebordet. **Start server** kjører den installerte
+versjonen på Ubuntu. **Stop server** ber om bekreftelse og kobler fra klientene.
+Panelet åpner først når SSH har godkjent nøkkelen din.
+Under **Overview** ser du hvem som er pålogget. Samme referanse i **Connections**
+og **Login** lar deg følge en forbindelse. **Messages** viser meldingshendelser
+uten innhold. **VPS traffic** viser trafikk for hele Ubuntu-maskinen fra andre måling.
+Du kan lukke panelet uten å stoppe serveren. Ubuntu starter tjenesten ved oppstart
+og forsøker å starte den på nytt ved krasj.
+
+Sjekk **Active**, **Listening** og antall databaseforbindelser ved problemer.
+**Sessions** teller alle klientforbindelser til databasen. **Server 4** teller de som
+bruker rollen `server4_app`. Dette er ikke antall innloggede personer.
+Panelet viser tabellnavn og filtrerte logghendelser i UTC. **Refresh** oppdaterer
+med én gang. Ved SSH-feil betyr **Unknown** at statusen ikke kunne kontrolleres.
+
+## Utvikling
+
 Åpne PowerShell i prosjektmappen på Windows. På denne PC-en kan du bruke
 
 ```powershell
@@ -14,11 +33,11 @@ endringer, sjekk `git diff` før du fortsetter.
 
 | Jeg vil | Kjør i PowerShell | Hva skjer på Ubuntu? |
 | --- | --- | --- |
-| Åpne den nye klienten | `.\dist\SuperApp-0.2.1.exe` eller `.\.venv\Scripts\python.exe -m client` | Kobler til ved innlogging. Se [klientguiden](client/README.md). |
+| Åpne den nye klienten | `.\dist\SuperApp-0.2.3.exe` eller `.\.venv\Scripts\python.exe -m client` | Kobler til ved innlogging. Se [klientguiden](client/README.md). |
 | Teste en liten endring raskt | `.\.venv\Scripts\python.exe tests/server4_report.py` | Ingenting. Testene som krever Ubuntu hoppes over. |
 | Teste alt, inkludert database og innlogging | `python run_server.py --test` | Tester en midlertidig kopi. Den installerte serveren kan kjøre samtidig. |
 | Sjekke SSH og installerte Python-moduler | `python run_server.py --check` | Leser installert kode. Sjekker verken nye lokale endringer, database eller om serveren kjører. |
-| Prøve de siste endringene med egen klient | `python run_server.py` | Tester, installerer og starter Server 4 i terminalen. Stopp forrige instans først. |
+| Prøve de siste endringene med egen klient | `python run_server.py` | Tester, installerer og starter Server 4 via systemd. Stopp forrige instans først. |
 | Dele commiter på GitHub | `git push origin dev-build` | Ingenting. GitHub kjører testene på sin egen maskin. |
 
 **Vanlig arbeidsflyt** er å lagre endringene i editoren og kjøre
@@ -82,12 +101,12 @@ Ny JWT-nøkkel betyr ny innlogging. Bruk `--test` for midlertidige data.
 Infisical EU er satt opp på one.com. Hopp over `--connect-infisical` ved vanlig
 utvikling. Se [driftsguiden](server4/docs/drift.md) for tilgang og feilsøking.
 
-1. Stopp en eventuell tidligere Server 4 med Ctrl+C i terminalen der den kjører.
-2. Kjør `python run_server.py`. Vent på `WebSocket Server running on ws://127.0.0.1:8765`.
-3. La vinduet stå åpent. Bruk klienten din for å prøve funksjonen.
-4. Når du endrer koden igjen, lagre, stopp med Ctrl+C og start på nytt. Det er ingen løpende synkronisering.
+1. Velg **Stop server** i kontrollpanelet.
+2. Kjør `python run_server.py` for å teste og installere lokale endringer.
+3. Vent på **Listening** i panelet. Du kan lukke terminalen når kommandoen er ferdig.
+4. Gjenta når du vil installere nye endringer. **Start server** alene synkroniserer ikke kode.
 
-Bruk [SuperApp 0.2.1 eller nyere](client/README.md) mot
+Bruk [SuperApp 0.2.3 eller nyere](client/README.md) mot
 `wss://vps-5510.onecom-cloud.one/ws`. Du trenger ingen tunnel.
 0.2.0 kan koble til, men serveren avviser innlogging og registrering.
 

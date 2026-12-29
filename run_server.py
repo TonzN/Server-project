@@ -36,6 +36,8 @@ def bundle(root: Path) -> bytes:
         for path in (root / "server4/migrations").glob("*.sql"):
             archive.write(path, path.relative_to(root))
         archive.write(root / "run_server.py", "run_server.py")
+        archive.write(root / "tools/panel_probe.py", "tools/panel_probe.py")
+        archive.write(root / "tools/panel_ssh.py", "tools/panel_ssh.py")
         archive.write(root / "tools/prepare.py", "tools/prepare.py")
         archive.write(root / "tools/infisical_setup.py", "tools/infisical_setup.py")
         archive.write(root / "tools/server4_schema.sql", "tools/server4_schema.sql")
@@ -98,7 +100,9 @@ def main() -> int:
     result = ssh(f"exec {PYTHON} -c {shlex.quote(UPLOAD)} {mode}", bundle(ROOT))
     if result or args.test:
         return result
-    return ssh(f"exec flock -n .server4.lock {PYTHON} server4/server_manager.py", tty=True)
+    return ssh("if test -f /etc/systemd/system/server4.service; then "
+               "exec sudo -n systemctl start server4.service; "
+               f"else exec flock -n .server4.lock {PYTHON} server4/server_manager.py; fi", tty=True)
 
 
 if __name__ == "__main__":

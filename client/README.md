@@ -1,8 +1,8 @@
 # SuperApp desktop client
 
-[Download 0.2.2 for Windows x64](https://github.com/TonzN/Server-project/releases/tag/v0.2.2) · [See the demo](../README.md) · [Understand the system](../docs/architecture.md)
+[Download 0.2.3 for Windows x64](https://github.com/TonzN/Server-project/releases/tag/v0.2.3) · [See the demo](../README.md) · [Understand the system](../docs/architecture.md)
 
-Open `SuperApp-0.2.2.exe`. Close older windows before signing in with the same account. Builds up to 0.2.0 cannot sign in or update themselves. Download 0.2.2 manually once to move to the new update flow.
+Open `SuperApp-0.2.3.exe`. Close older windows before signing in with the same account. Builds up to 0.2.0 cannot sign in or update themselves. Download 0.2.3 manually once to move to the new update flow.
 
 ## First session
 
@@ -14,6 +14,10 @@ Open `SuperApp-0.2.2.exe`. Close older windows before signing in with the same a
 
 Use two windows and two different accounts to try both sides of an invitation. If the connection drops or the session expires, log in again. Check history before resending an unconfirmed message. Legacy direct messages remain separate from the friend inbox.
 
+## Edit and delete
+
+Use **Edit** on your own message and save up to 4,000 characters. **Delete** asks for confirmation and replaces the text with **Message deleted** for everyone. A deletion audit records the time and encrypted references. Existing backups and copies made by other people may still contain earlier text.
+
 ## Unread messages and notifications
 
 Open a conversation and scroll to the bottom in the active window to mark the loaded messages as read. A dot on S4 or a server indicates unread conversations. The sidebar shows counts. The initial sync restores badges silently. New messages, friend requests and invitations trigger in-app notices. Enable desktop notifications in **Settings** for generic notifications while the app is running in the background. Windows notification settings also apply.
@@ -22,7 +26,7 @@ The client renews its token automatically during a connected session. Log in aga
 
 ## Updates
 
-On 0.2.1, restart and select **Update and restart**. Declining exits the client. The server requires 0.2.2.
+On 0.2.1 or 0.2.2, restart and select **Update and restart**. Declining exits the client. The server requires 0.2.3.
 
 The packaged app checks public GitHub Releases when it starts, including prereleases. It retrieves metadata first. **Update and restart** approves the executable download. **Not now** skips an optional update. **Exit** declines a required update. If GitHub is unreachable, restart to retry. The server enforces the minimum version independently.
 

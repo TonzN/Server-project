@@ -1,13 +1,17 @@
 """Persistent friend, invitation and chat actions. Only social clients receive refresh hints."""
 import asyncio
 import logging
+import hmac
+import json
+import secrets
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from typing import Any
 
 import asyncpg
 import read_positions
 
 from data_contracts import build_response
-from database_manager import get_user, server_pool
+from database_manager import get_all_online_users, get_user, server_pool
 from server_utils import get_user_profile
 
 logger = logging.getLogger(__name__)
@@ -158,6 +162,36 @@ async def manage(db: asyncpg.Connection, uid: str, op: str, data: dict) -> set[s
     return notify
 
 
+async def change_message(db: asyncpg.Connection, uid: str, op: str, data: dict,
+                         cid: int | None = None, peer: str | None = None) -> dict:
+    """Mutate one owned row. Deletion and its encrypted audit entry commit together."""
+    public = cid is None and peer is None
+    mid = number(data, "id", 2147483647 if public else 2**63-1)
+    deleted = op == "delete"
+    text = "" if deleted else field(data, "body", 4000)
+    if public:
+        changed = await db.fetchval("""
+            UPDATE messages SET message=$1, deleted=$2, edited=NOT $2
+            WHERE message_id=$3 AND receiver='global' AND NOT deleted
+            AND sender=(SELECT username FROM users WHERE id=$4)
+            AND (SELECT count(*) FROM users WHERE username=messages.sender)=1
+            AND NOT EXISTS (SELECT 1 FROM users WHERE username='global')
+            RETURNING message_id""", text, deleted, mid, uid)
+    else:
+        changed = await db.fetchval("""
+            UPDATE posts SET body=$1, deleted=$2, edited=NOT $2
+            WHERE id=$3 AND author=$4 AND NOT deleted AND (channel=$5 OR peer=$6)
+            RETURNING id""", text, deleted, mid, uid, cid, peer)
+    require(changed)
+    if deleted:
+        key = hmac.digest(read_positions.master(), b"deletion-audit/v1", "sha256")
+        nonce = secrets.token_bytes(12)
+        raw = json.dumps([uid, "messages" if public else "posts", mid]).encode()
+        sealed = nonce + AESGCM(key).encrypt(nonce, raw, b"v1")
+        await db.execute("INSERT INTO deletion_audit(sealed) VALUES($1)", sealed)
+    return {"id": mid, "public": public}
+
+
 async def chat(db: asyncpg.Connection, uid: str, op: str, data: dict) -> tuple[dict, set[str]]:
     """Authorize each page or post. A direct conversation requires a current friendship."""
     require(("channel" in data) != ("user" in data), "invalid_data")
@@ -179,6 +213,11 @@ async def chat(db: asyncpg.Connection, uid: str, op: str, data: dict) -> tuple[d
                                   mid, cid, uid, peer))
         await read_positions.advance(db, uid, f"channel:{cid}" if cid else "dm:" + peer, mid)
         return {}, set()
+    if op in ("edit", "delete"):
+        result = await change_message(db, uid, op, data, cid, peer)
+        recipients = {peer} if peer else {r[0] for r in await db.fetch(
+            "SELECT account FROM memberships WHERE space=$1", sid)}
+        return result, recipients
     if op == "send":
         mid = await db.fetchval("""
             INSERT INTO posts(channel,peer,author,body) VALUES($1,$2,$3,$4) RETURNING id""",
@@ -188,7 +227,7 @@ async def chat(db: asyncpg.Connection, uid: str, op: str, data: dict) -> tuple[d
         return {"id": mid}, recipients
     before = number(data, "before", 2**63-1) if "before" in data else 2**63-1
     rows = await db.fetch("""
-        SELECT p.id, u.username AS author, p.body, p.sent FROM posts p JOIN users u ON u.id=p.author
+        SELECT p.id, u.username AS author, p.body, p.sent, p.edited, p.deleted FROM posts p JOIN users u ON u.id=p.author
         WHERE p.id<$1 AND (p.channel=$2 OR (p.author=$3 AND p.peer=$4) OR
                             (p.author=$4 AND p.peer=$3)) ORDER BY p.id DESC LIMIT 51""",
                           before, cid, uid, peer)
@@ -207,10 +246,13 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
             AND receiver='global' AND NOT EXISTS(SELECT 1 FROM users WHERE username='global')""", mid))
         await read_positions.advance(db, uid, "global", mid)
         return {}, set()
+    if op in ("edit", "delete") and data.get("global") is True:
+        require("channel" not in data and "user" not in data, "invalid_data")
+        return await change_message(db, uid, op, data), set()
     if op == "global_history":
         before = number(data, "before", 2**63-1) if "before" in data else 2**63-1
         rows = await db.fetch("""
-            SELECT message_id AS id, sender AS author, message AS body, timestamp AS sent
+            SELECT message_id AS id, sender AS author, message AS body, timestamp AS sent, edited, deleted
             FROM messages WHERE receiver='global' AND message_id < $1::bigint
             AND NOT EXISTS (SELECT 1 FROM users WHERE username='global')
             ORDER BY message_id DESC LIMIT 51""", before)
@@ -220,17 +262,17 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
         other = await target(db, data, uid)
         await friendship(db, op, uid, other)
         return {}, {other}
-    if op in ("history", "send", "mark_read"):
+    if op in ("history", "send", "mark_read", "edit", "delete"):
         return await chat(db, uid, op, data)
     return {}, await manage(db, uid, op, data)
 
 
-async def refresh(name: str) -> None:
+async def refresh(name: str, hint: dict | None = None) -> None:
     """Send a content-free invalidation only to opted-in clients."""
     socket = get_user(name)
     if socket and getattr(socket, "social_enabled", False):
         try:
-            await asyncio.wait_for(socket.send(build_response({"event": "refresh"}, "social_event").encode()), 2)
+            await asyncio.wait_for(socket.send(build_response(hint or {"event": "refresh"}, "social_event").encode()), 2)
         except Exception:
             logger.info("event=refresh_unavailable")
 
@@ -252,7 +294,16 @@ async def social(data: Any, token: str | None) -> dict:
                 names = await db.fetch("SELECT username FROM users WHERE id=ANY($1::varchar[])",
                                        list(recipients - {uid})) if recipients else []
         profile["socket"].social_enabled = True
-        await asyncio.gather(*(refresh(row[0]) for row in names))
+        targets = [row[0] for row in names]
+        hint = None
+        if data.get("op") in ("edit", "delete"):
+            logger.info("event=message_%s", "deleted" if data["op"] == "delete" else "edited")
+            hint = dict(result, event="changed")
+            if result["public"]:
+                targets = [name for name in get_all_online_users() if name != profile["name"]]
+        elif data.get("op") == "send":
+            logger.info("event=message_sent")
+        await asyncio.gather(*(refresh(name, hint) for name in targets))
         return {"ok": True, "result": result}
     except Denied as exc:
         return {"ok": False, "error": str(exc)}

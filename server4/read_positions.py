@@ -63,18 +63,18 @@ async def unread(db: asyncpg.Connection, uid: str, peers: dict, channels: list) 
     result = {}
     count, last = await db.fetchrow("""
         SELECT count(*),max(message_id) FROM messages
-        WHERE receiver='global' AND message_id>$1 AND sender<>(SELECT username FROM users WHERE id=$2)
+        WHERE receiver='global' AND NOT deleted AND message_id>$1 AND sender<>(SELECT username FROM users WHERE id=$2)
         AND NOT EXISTS(SELECT 1 FROM users WHERE username='global')""", max(public, known.get(keys[0], 0)), uid)
     if count:
         result["global"] = [count, last]
     for peer, count, last in await db.fetch("""
             SELECT author,count(*),max(id) FROM posts
             JOIN unnest($1::varchar[], $2::bigint[]) AS t(person,pos) ON author=person
-            WHERE peer=$3 AND id>pos GROUP BY author""", list(peers), positions[:len(peers)], uid):
+            WHERE peer=$3 AND NOT deleted AND id>pos GROUP BY author""", list(peers), positions[:len(peers)], uid):
         result["dm:" + peers[peer]] = [count, last]
     for cid, count, last in await db.fetch("""
             SELECT channel,count(*),max(id) FROM posts
             JOIN unnest($1::int[], $2::bigint[]) AS t(cid,pos) ON channel=cid
-            WHERE author<>$3 AND id>pos GROUP BY channel""", channels, positions[len(peers):], uid):
+            WHERE author<>$3 AND NOT deleted AND id>pos GROUP BY channel""", channels, positions[len(peers):], uid):
         result["channel:" + str(cid)] = [count, last]
     return result

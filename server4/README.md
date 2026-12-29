@@ -8,6 +8,34 @@ the [versioned login flow](docs/authentication.md) and [social API](docs/phase4.
 Before a fresh installation, follow [migration 002 and read position key setup](docs/session-and-unread.md).
 The launcher does not create the key or migrate the live database.
 
+## Windows control panel
+
+Open **Server 4 Control Panel** on the desktop or run `python server_panel.py`
+with the client dependencies. The panel uses the existing verified SSH connection.
+Start runs the installed code. Stop disconnects clients after confirmation.
+Closing the window leaves the service running. The panel checks systemd and
+listener ownership separately. It reads project database catalogs, session counts
+and filtered event codes only. The Ubuntu account needs noninteractive access
+to systemctl for server4.service and psql as postgres.
+
+Build locally with `python -m tools.build_panel` using the Windows build environment.
+The operator EXE stays off the public client release. It checks the host key and
+requires noninteractive SSH public-key access as the configured Ubuntu operator
+before showing data and on each action. No key is packaged. An SSH failure hides
+the dashboard and exits after acknowledgement.
+
+The overview lists connected usernames and session age from the service's
+private `.logs/online.sock` (0600). Connection and Login tabs share random
+per-connection references. Messages and Warnings filter the same recent 800
+events. The VPS tab computes rates between polls on the Ubuntu default interface.
+CPU, memory, disk and network are VPS-wide. History lives in the running panel.
+Use migration 003 and the updated grants before running Server 4 with 0.2.3.
+
+The [service unit](../tools/server4.service) is installed at
+`/etc/systemd/system/server4.service` on one.com. It runs as administrator,
+starts at boot and retries failed starts up to the configured limit. An intentional
+stop leaves it stopped until manual start or reboot. Stop it before deploying.
+
 ## Start the one.com Ubuntu copy from Windows
 
 Requires Python, OpenSSH, the existing SSH key at ~/.ssh/id_ed25519 and a
@@ -19,19 +47,19 @@ verified host entry in known_hosts. The launcher enforces host verification.
 | `python run_server.py --test` | Run local code and tests in a temporary Ubuntu directory |
 | `python run_server.py --logs` | Follow server events in a separate Windows console |
 | `python run_server.py --follow-logs` | Follow server events in this console |
-| `python run_server.py` | Test, install and launch in the foreground |
+| `python run_server.py` | Test, install and start the systemd service |
 
 The launcher uploads server code, tests, selected desktop transport modules,
 configuration, schema, migrations and launch helpers over SSH. Uncommitted changes are included.
 It uses ~/venv/bin/python and the installed PostgreSQL binaries. No Git pull
 or package installation occurs. The stable ~/Server-project checkout stays intact.
 
-Stop the old process first with Ctrl+C in its terminal. Failed tests, an
+Stop the old process first in the control panel. Failed tests, an
 occupied listener or an active launcher lock prevent installation. On success
 the launcher replaces ~/Server-project-dev/server4, retaining the previous
 directory as server4.previous until the next install. Only remote users.json
 and config.json's user_count are carried over. Other remote edits are replaced.
-Keep the SSH terminal open. If startup fails after installation, the new
+Only hosts without the unit require keeping the fallback SSH terminal open. If startup fails after installation, the new
 files remain installed and the previous version remains in server4.previous.
 
 The development listener uses ws://127.0.0.1:8765 on Ubuntu. External TLS and

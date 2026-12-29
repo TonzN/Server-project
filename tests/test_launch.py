@@ -53,6 +53,7 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(ssh.call_count, 2)
             self.assertTrue(ssh.call_args.kwargs["tty"])
             self.assertIn("server4/server_manager.py", ssh.call_args.args[0])
+            self.assertIn("systemctl start server4.service", ssh.call_args.args[0])
 
     def test_install(self) -> None:
         """Replace code, drop obsolete modules and retain server-managed state."""

@@ -2,7 +2,7 @@
 
 ## Compatibility boundary
 
-Minimum desktop version 0.2.2. Successful `set_user` replies now carry a fresh token. See [rotation and read positions](session-and-unread.md). See [authentication](authentication.md) for
+Minimum desktop version 0.2.3. Successful `set_user` replies now carry a fresh token. See [rotation and read positions](session-and-unread.md). See [authentication](authentication.md) for
 the required version field and the new rejection before login.
 
 The additional [social action](phase4.md) uses structured JSON inside the

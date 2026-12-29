@@ -26,6 +26,8 @@ from security_manager import change_persmission_level, get_permission_level, ver
 from server_utils import get_id, get_user_profile
 from social_manager import social
 from traffic import Traffic
+from operations import presence_socket
+import secrets
 import read_positions
 
 traffic = Traffic()
@@ -193,7 +195,7 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
             function = packet.action
             msg = packet.data
             if function in ("create_user", "veus", "set_user") and not supported_client(msg):
-                logger.info("event=client_update_required")
+                logger.info("event=client_update_required ref=%s", websocket.trace)
                 await websocket.send(build_response("update_required", packet.tag).encode())
                 return False
             if function == "set_user" and isinstance(msg, dict):
@@ -205,6 +207,8 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
             token = packet.token
             error = guard.check(websocket, function, token, msg)
             if error:
+                if error == "rate_limited":
+                    logger.warning("event=connection_throttled ref=%s", websocket.trace)
                 denied = {"ok": False, "error": error} if function == "social" else error
                 await websocket.send(build_response(denied, tag).encode())
                 return False
@@ -292,13 +296,16 @@ async def login(websocket, loop, guard: Session):
     or register, then the next call HAS to be set_user to generate a token, if these steps cant be followed login will fail and server
     disconnects client"""
     verified = await client_recieve_handler(websocket, loop, standby_time, guard)
+    if verified in ("Client closed", "lost client", "Lost client"):
+        return False
     if verified not in (["veus", "1"], ["create_user", "1"]):
-        logger.info("event=login_denied")
+        logger.info("event=login_denied ref=%s", websocket.trace)
         return False
     setup = await client_recieve_handler(websocket, loop, recieve_timeout, guard)
     if setup == ["set_user", "True"]:
-        logger.info("event=login_accepted")
+        logger.info("event=login_accepted ref=%s", websocket.trace)
         return True
+    logger.info("event=login_setup_failed ref=%s", websocket.trace)
     guard.verified = ""
     return False
 
@@ -345,11 +352,13 @@ async def client_handler(websocket, path=None):
     Whenever you disconnect the client for whatever reason use safe client disconnect and await it since its async.
     Login sequence HAS to go thru to make sure only registered users enters the main loop.
     """
-    logger.info("event=connection_opened")
+    websocket.trace = secrets.token_hex(5)
+    logger.info("event=connection_opened ref=%s", websocket.trace)
     loop = asyncio.get_running_loop()
     ip = traffic.source(websocket)
     guard = Session(ip, "")
     if sum(traffic.active.values()) >= client_capacity or not traffic.enter(ip):
+        logger.info("event=connection_limited ref=%s", websocket.trace)
         await websocket.close(1008, "rate_limited")
         return
     username = None
@@ -372,6 +381,7 @@ async def client_handler(websocket, path=None):
         if not profile or profile["socket"] is not websocket:
             return
         username = profile["name"]
+        websocket.signed_in = time.monotonic()
         add_user(username, websocket)
         sleep_interval = 0.1
         while time.time() < guard.deadline and utils.validate_token(guard.token):
@@ -383,7 +393,7 @@ async def client_handler(websocket, path=None):
             sleep_interval = max(0.01, min(0.1, sleep_interval * (1.1 if elapsed_time < sleep_interval else 0.9)))
             await asyncio.sleep(sleep_interval)
     finally:
-        logger.info("event=connection_closed")
+        logger.info("event=connection_closed ref=%s", websocket.trace)
         traffic.leave(ip)
         await safe_client_disconnect(websocket, loop, username, guard.token)
 
@@ -392,7 +402,8 @@ async def run_server() -> None:
     """Close the listener and finish connection handlers before releasing the pool."""
     async with websockets.serve(client_handler, HOST, PORT, ping_interval=None, max_size=65536, max_queue=16) as server:
         logger.info("event=server_ready WebSocket Server running on ws://%s:%s", HOST, PORT)
-        await server.wait_closed()
+        async with presence_socket(Path(".logs")):
+            await server.wait_closed()
 
 
 async def main() -> None:

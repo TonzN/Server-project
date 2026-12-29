@@ -101,6 +101,7 @@ async def message_group(data, token, *, auth_user: UserContext):
                         if group.find_user(user) is member:
                             group.remove_user(user)
                 await logg_message(profile, group.name, msg)
+                logger.info("event=message_sent")
                 return f"Sent message to {group.name}"
             else:
                 return f"message_group->invalid group | {room_id} or {group.name if group else 'None'}"
