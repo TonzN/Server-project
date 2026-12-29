@@ -1,87 +1,53 @@
-# SuperApp 0.2.1 for Windows
+# SuperApp desktop client
 
-Last ned [SuperApp 0.2.1](https://github.com/TonzN/Server-project/releases/tag/v0.2.1)
-og åpne `SuperApp-0.2.1.exe`. Windows-filen er frittstående og kobler til
-utviklingsserveren på one.com. Lukk gamle vinduer først. 0.2.0 og eldre
-mangler oppdateringsfunksjonen og må byttes ut manuelt én gang.
+[Download 0.2.1 for Windows x64](https://github.com/TonzN/Server-project/releases/tag/v0.2.1) · [See the demo](../README.md) · [Understand the system](../docs/architecture.md)
 
-## Oppdateringer
+Open `SuperApp-0.2.1.exe`. Close older windows before signing in with the same account. Builds up to 0.2.0 cannot sign in or update themselves. Download 0.2.1 manually once to move to the new update flow.
 
-Ved start sjekker Windows-appen offentlige GitHub Releases, også testversjoner.
-Bare versjonsinformasjon hentes før du har valgt **Update and restart**.
-**Not now** fortsetter uten nedlasting. Ved en obligatorisk oppdatering kan
-du velge **Exit** i stedet. Serveren avviser gamle versjoner selv om GitHub
-er utilgjengelig. Ved nettverksfeil kan du starte appen på nytt for å sjekke igjen.
+## First session
 
-Appen kontrollerer Ed25519-signaturen på versjonsfilen, filstørrelsen og
-SHA-256 før den starter et godkjent bygg. Windows Authenticode-signering er
-ikke satt opp. Nye versjoner lagres i `%LOCALAPPDATA%\SuperApp\releases`.
-Den opprinnelige EXE-filen fungerer som startfil og velger høyeste godkjente
-versjon etter ny kontroll. Filnavnet på skrivebordet endres derfor ikke.
-Den aktive versjonen står i vindustittelen.
+1. Choose **Log in** or **Create account**. Registration requires matching passwords. Enter advances through the fields and submits from the last field. **Back** clears the form.
+2. Under **Friends**, select **Add friend** and enter an exact username. The recipient opens **Requests → Accept**. Select **Message** to start a private conversation. Friends can retrieve messages sent while they were offline.
+3. Select **Group chats → New group chat** for a single shared conversation. Select **+** on the left rail for a server with multiple channels.
+4. Open **Members → Invite by username**. The recipient chooses **Requests → Join**. Owners and admins can add channels to servers.
+5. Click a server's initials to switch communities. Select **S4** to return to friends, requests, global chat and settings. **Settings** includes logout, compact messages and timestamps. Display preferences are saved locally.
 
-## Første test
+Use two windows and two different accounts to try both sides of an invitation. If the connection drops or the session expires, log in again. Check history before resending an unconfirmed message. Legacy direct messages remain separate from the friend inbox.
 
-1. Velg **Log in** for en eksisterende konto eller **Create account** for en
-   ny konto. Ved registrering må du gjenta passordet i **Confirm password**.
-   Enter går til neste felt og sender skjemaet fra siste felt. **Back** tar
-   deg tilbake til start. Bruk to vinduer med ulike kontoer hvis du tester alene.
-2. Under **Friends** velger du **Add friend** og skriver nøyaktig brukernavn.
-   Den andre brukeren velger **Requests → Accept**. Velg **Message** for å
-   skrive privat. Nye vennemeldinger lagres også når mottakeren er frakoblet.
-3. Velg **Group chats → New group chat** for én privat samtale, eller **+**
-   i feltet helt til venstre for å opprette en server med flere kanaler.
-   Åpne samtalen og velg **Members → Invite by username**.
-   Mottakeren velger **Requests → Join**.
-4. I en server kan eier eller administrator velge **+ Channel**. Bruk initialene
-   til venstre for å bytte server. Sidefeltet viser kanalene til serveren
-   eller medlemmene i gruppechatten. **S4** viser hjemmemenyen igjen.
-5. **Global chat** deles med den gamle klienten. **Settings** har utlogging,
-   kompakt visning og klokkeslett. Disse visningsvalgene lagres lokalt.
+## Updates
 
-Du må logge inn igjen etter nettverksbrudd eller utløpt økt. Ingen automatisk
-videresending av meldinger etter et brudd. En privat samtale med en venn
-bruker den nye innboksen. Gamle direktemeldinger er fortsatt i det gamle
-systemet. Begge må bruke den nye klienten for å se de nye samtalene.
+The packaged app checks public GitHub Releases when it starts, including prereleases. It retrieves metadata first. **Update and restart** approves the executable download. **Not now** skips an optional update. **Exit** declines a required update. If GitHub is unreachable, restart to retry. The server enforces the minimum version independently.
 
-## Utvikling fra prosjektroten
+The updater checks an Ed25519 signature on the release metadata and verifies the file length and SHA-256. Windows may display a warning because the EXE itself has no Authenticode signature. Accepted versions are cached under `%LOCALAPPDATA%\SuperApp\releases`. Opening the original desktop file starts the highest verified cached version. Check the window title for the active version.
+
+## Run and test from source
+
+Use PowerShell in the repository root with Python 3.10 or newer.
 
 ```powershell
+python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r client/requirements.txt
 .\.venv\Scripts\python.exe -m unittest client.test_auth client.test_updates -v
 .\.venv\Scripts\python.exe -m client
 ```
 
-For å bygge en ny Windows-fil, sett versjonen i `client/__init__.py`.
-Lukk eventuelle kjørende kopier av filen du skal erstatte.
+The tests use simulated network calls and temporary files. Running the app from source bypasses the packaged updater and connects to the development endpoint configured in [transport.py](transport.py).
+
+## Build and publish on Windows
+
+Set the version in [__init__.py](__init__.py). Close any running copy of the executable you intend to replace.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install "pyinstaller>=6.11,<7" "pywin32>=308"
 .\.venv\Scripts\python.exe -m tools.build_client
+```
+
+The [builder](../tools/build_client.py) writes `dist/SuperApp-<version>.exe`. Keep generated artifacts out of Git. To publish an update, the release maintainer runs the following on the signing machine.
+
+```powershell
 .\.venv\Scripts\python.exe -m tools.sign_client
 ```
 
-Byggeskriptet legger `SuperApp-<versjon>.exe` i `dist` og skriver ut filbanen.
-Kopier EXE-filen dit du ønsker. Python trengs bare ved kjøring fra kildekoden
-eller bygging. Byggefiler og kjørbare filer er utelatt fra Git.
+The [signing tool](../tools/sign_client.py) requires the publisher's existing Windows account and DPAPI-protected private key outside Git. Upload the EXE and `dist/SuperApp-Windows.json` together to a GitHub release tagged `v<version>`. Do not modify the files after signing.
 
-Signering krever utgiverens Windows-konto og DPAPI-beskyttede nøkkel
-utenfor Git på byggemaskinen. Ikke kopier nøkkelen inn i prosjektet.
-Publiser EXE-filen og `dist/SuperApp-Windows.json` sammen i samme GitHub
-Release med taggen `v<versjon>`. Ikke endre filene etter signering.
-Signeringen leser `minimum_client_version` i `server4/config.json`.
-La grensen stå ved valgfrie oppdateringer. Ved obligatoriske oppdateringer
-må ny release bekreftes tilgjengelig før serveren startes med høyere grense.
-Start fra Python bruker verken oppdateringskontroll eller lagrede EXE-filer.
-
-| Modul | Ansvar |
-| --- | --- |
-| contracts.py | Pakker, svar og feilkoder |
-| transport.py | WSS, innlogging, tidsavbrudd, svar og varsler |
-| worker.py | Overføring mellom Qt-tråden og asyncio |
-| updates.py | Versjonssjekk, signaturkontroll og godkjente nedlastinger |
-| state.py | Navigasjon, medlemskap og ordnet historikk |
-| window.py | Visninger og brukerhandlinger |
-| widgets.py | Felles komponenter og visuell stil |
-
-Se [serverkontrakten](../server4/docs/phase4.md) og [arbeidsflyten](../ARBEIDSFLYT.md).
+The default minimum comes from `server4/config.json`. Leave it unchanged for an optional release. For a mandatory upgrade, verify the new public download and signature before restarting Server 4 with the new minimum. See [the release and verification guide](../docs/architecture.md#releases-and-verification).

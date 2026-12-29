@@ -5,8 +5,9 @@ in each credential payload. Minimum supported client version is 0.2.1.
 
 See [social actions and structured replies](phase4.md) for the new desktop client.
 
-All examples are descriptive of the **Server 3-compatible implementation**.
-They are not invitations to send arbitrary server-internal objects.
+The examples below describe the shared envelope and legacy room operations.
+See the [system guide](../../docs/architecture.md) for the differences between
+persistent social conversations and in-memory rooms.
 
 ## 1. Incoming WebSocket packet
 `datapacket_manager.Packet` uses Pydantic:

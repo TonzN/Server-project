@@ -1,80 +1,50 @@
-# Fase 4 – venner, gruppechatter og servere
+# Social action reference
 
-## Ny kontrakt på dev-build
+[System architecture](../../docs/architecture.md) · [Packet format](data-contracts.md) · [Implementation](../social_manager.py)
 
-Den nye [klienten](../../client/README.md) bruker samme WSS-tilkobling,
-token, innloggingsrekkefølge og meldingsramme som tidligere. Etter innlogging
-bruker den `action="social"` med en unik `tag` og et JSON-objekt i `data`.
-Serveren kontrollerer at økten tilhører forbindelsen. Aktøren kommer fra
-økten. `user` er eksakt brukernavn til den andre personen.
+After [login](authentication.md), send `action="social"` with a unique request tag and a JSON object in `data`. The actor comes from the session bound to the receiving socket. `user` identifies the other account by exact username. `space` and `channel` are positive integer IDs from the latest snapshot.
 
-| data.op | Andre felt i data | Virkning |
+| data.op | Other fields in data | Effect |
 | --- | --- | --- |
-| sync | Ingen | Egne links, invites og spaces med medlemmer og kanaler |
-| request, accept, reject, cancel, unfriend | user | Send, godta, avslå, trekk tilbake eller avslutt vennskap |
-| create | name, kind = group eller server | Opprett privat rom med eier og general-kanal |
-| channel | space, name | Eier eller admin legger til tekstkanal i en server |
-| invite, revoke, remove | space, user | Inviter, trekk invitasjon eller fjern medlem |
-| promote, demote | space, user | Eier endrer administratorrolle innenfor rommet |
-| join, decline, leave | space | Godta, avslå eller forlat som medlem eller admin |
-| send | channel eller user, body | Lagre inntil 4000 tegn i en kanal eller mellom venner |
-| history | channel eller user, valgfri before | Inntil 50 meldinger før oppgitt meldings-ID |
-| global_history | valgfri before | Les global chat etter join_group_chat |
+| `sync` | None | Return the caller's links, invitations and joined spaces |
+| `request`, `accept`, `reject`, `cancel`, `unfriend` | `user` | Change a friendship or pending request |
+| `create` | `name`, `kind` of `group` or `server` | Create a space with its owner and a general channel |
+| `channel` | `space`, `name` | Add a channel to a server |
+| `invite`, `revoke`, `remove` | `space`, `user` | Invite a user, revoke a pending invitation or remove a member |
+| `promote`, `demote` | `space`, `user` | Change a member's admin role within the space |
+| `join`, `decline`, `leave` | `space` | Accept or decline an invitation, or leave as a member or admin |
+| `send` | Either `channel` or `user`, plus `body` | Store a private post of up to 4,000 characters |
+| `history` | Either `channel` or `user`, optional `before` | Read up to 50 posts with IDs below the cursor |
+| `global_history` | Optional `before` | Read global chat after joining the global room |
 
-Eksempel på svar etter at en invitasjon er sendt:
+## Example invitation
+
+```json
+{"v":1,"action":"social","data":{"op":"invite","space":12,"user":"Leo"},"tag":"desktop-7","token":"<session-token>"}
+```
 
 ```json
 {"data":[{"ok":true,"result":{}},"desktop-7"]}
 ```
 
-Ved avslag inneholder objektet `ok=false` og en stabil `error`, for eksempel
-`forbidden` eller `conflict`. Historikk gir `posts` i stigende ID-rekkefølge
-og `more`. En oppdatering sender `{"event":"refresh"}` med tag `social_event`
-etter at transaksjonen er bekreftet. Kun klienter som har tatt i bruk
-`social` mottar slike varsler. Klienten henter gjeldende data på nytt og
-oppdaterer også hvert 20. sekund. Global sending bruker fortsatt `message_group`.
+The invitation becomes visible under `invites` in Leo's next `sync`. Leo needs to send `{"op":"join","space":12}` before reading posts. The space owner or an admin can revoke a pending invitation. Removing or demoting an admin also clears outstanding invitations issued by that admin.
 
-En gruppechat har én kanal. En server kan ha flere. Alle medlemmene kan se
-hele historikken i alle kanalene. Invitasjon alene gir ingen tilgang.
-Admin kan fjerne medlemmer. Eier kan i tillegg endre eller fjerne admin.
-Eier kan foreløpig ikke forlate eller overføre eierskap. Avsluttet vennskap
-stenger den nye direktemeldingshistorikken. Ved nytt vennskap er den synlig igjen.
-Denne modellen endrer ikke eldre DM-handlinger.
+## Response shapes
 
-## Utgangspunkt før fase 4
+- `sync` returns `links` with acceptance, direction and online status, `invites` with the inviter and space details, and `spaces` with channels, members and the caller's role. Owners and admins also see pending usernames.
+- `send` returns the new message `id`. The desktop then requests history. Global sending still uses `message_group`.
+- History returns `posts` ordered by ascending ID and a `more` flag. Each post contains `id`, `author`, `body` and `sent`.
+- A denial returns `ok=false` and an error code such as `forbidden`, `wrong_state` or `conflict`. The desktop maps these codes to English messages.
+- After commit, an online peer who has used the social API can receive `{"data":[{"event":"refresh"},"social_event"]}`. This tells the client to fetch current state. It carries no private message text.
 
-Server 4 håndterer WSS, registrering, innlogging, aktive økter, global chat
-og direktemeldinger. [Rommodulen](room-refactor.md) tømmer medlemskap og
-midlertidige rominvitasjoner ved frakobling. PostgreSQL hadde opprinnelig bare
-`users` og `messages`. Meldinger identifiserer mottakeren med et navn.
-En frakoblet mottaker får ingen ny direktemelding i dagens protokoll.
+## Regression checklist
 
-Klienten i `super server app` kobler sammen PyQt, køer og WebSocket-kall.
-Den behandler enkelte svar som tekstlige Python-objekter og viser egen
-melding straks den er sendt. En vellykket sending alene bekrefter ikke
-at serveren har lagret meldingen.
+Use synthetic accounts in the [isolated suite](../../tests/test_integration.py).
 
-## Akseptansetester for neste versjon
+1. Send a request while the recipient is offline. Only the recipient can accept. Verify rejection, cancellation, duplicates, simultaneous requests and removal.
+2. Invite a second user to a private group. Verify that neither an invitee nor an unrelated user can read history before joining.
+3. Create spaces with identical display names and separate channels. Confirm that each channel has its own history.
+4. Reconnect and verify membership and message persistence. After removal, verify that new reads and writes fail and stale UI responses cannot restore the old conversation.
+5. Check that clients below the minimum are rejected before account creation. Exercise login, global chat, paging and disconnection on the supported client.
 
-Bruk tre separate testkontoer i en isolert database.
-
-1. Ada sender Bo en venneforespørsel mens Bo er frakoblet. Bo ser den
-   ved innlogging. Bare Bo kan godta. Begge ser vennskapet etter ny innlogging.
-2. Test avslag, tilbaketrekking, doble forespørsler og fjerning av en venn.
-   To samtidige forespørsler skal ikke gi to vennskap.
-3. Ada inviterer Bo til en privat gruppechat. Ingen meldinger eller historikk
-   er tilgjengelig før Bo godtar. En tredje bruker får ikke tilgang ved å
-   oppgi samme samtale-ID eller et annet brukernavn i forespørselen.
-4. Opprett to servere med samme visningsnavn. Opprett to kanaler i den ene.
-   Kontroller at historikk og nye meldinger havner i riktig kanal, også når
-   to personer bytter kanal samtidig.
-5. Start serverprosessen på nytt. Vennskap, ventende invitasjoner, medlemskap
-   og meldinger skal fortsatt finnes. Lukkede forbindelser skal være borte.
-6. Fjern Bo mens chatten er åpen. Kontroller at sending, lesing og varsler
-   stopper. En forsinket klientrespons skal ikke vise historikk i feil kanal.
-7. Sjekk at 0.2.0 avvises før registrering og innlogging. Prøv deretter
-   innlogging, global chat og frakobling med 0.2.1 eller nyere.
-8. Test den nye klienten med tomme lister, flere ventende forespørsler,
-   nettverksbrudd, lange meldinger og en avvist handling.
-
-Se [produksjonsoppgaver](../../TODO.md) for øvrige driftsbehov.
+See [access rules](../../docs/architecture.md#access-rules) and [remaining work](../../TODO.md).

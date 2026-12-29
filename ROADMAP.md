@@ -1,5 +1,7 @@
 # Server 4 roadmap
 
+[System architecture](docs/architecture.md) · [Feature demo](README.md)
+
 1. **Development baseline** (established). Agent instructions, handoff,
    Python environment, SSH launcher, documentation and offline tests.
 2. **Compatibility and refactoring**. Server 4 dispatch, contracts, dependencies

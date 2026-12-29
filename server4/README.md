@@ -1,9 +1,9 @@
 # Server 4
 
-[Norsk guide for utvikling, testing og synkronisering](../ARBEIDSFLYT.md)
+[System architecture](../docs/architecture.md) · [Desktop client](../client/README.md) · [Maintainer workflow in Norwegian](../ARBEIDSFLYT.md)
 
-Run commands from the repository root. Server 4 keeps the existing WebSocket
-protocol while the code is refactored incrementally.
+Run commands from the repository root. The current desktop client requires
+the [versioned login flow](docs/authentication.md) and [social API](docs/phase4.md).
 
 ## Start the one.com Ubuntu copy from Windows
 
@@ -14,10 +14,12 @@ verified host entry in known_hosts. The launcher enforces host verification.
 | --- | --- |
 | `python run_server.py --check` | Check SSH and installed imports |
 | `python run_server.py --test` | Run local code and tests in a temporary Ubuntu directory |
+| `python run_server.py --logs` | Follow server events in a separate Windows console |
+| `python run_server.py --follow-logs` | Follow server events in this console |
 | `python run_server.py` | Test, install and launch in the foreground |
 
-The launcher uploads local Python files in server4/ and tests/, config.json
-and the launch helpers over SSH. Uncommitted Python changes are included.
+The launcher uploads server code, tests, selected desktop transport modules,
+configuration, schema, migrations and launch helpers over SSH. Uncommitted changes are included.
 It uses ~/venv/bin/python and the installed PostgreSQL binaries. No Git pull
 or package installation occurs. The stable ~/Server-project checkout stays intact.
 
@@ -66,7 +68,13 @@ Registration and login are required checks. A failure blocks installation.
 
 ## Direct startup
 
-For a local server, provide a PostgreSQL database with the existing schema.
+Use a dedicated PostgreSQL database. For an empty database, apply the
+[base schema](../tools/server4_schema.sql) followed by
+[numbered migrations](migrations/) in order as the schema owner. Check
+`server4_migrations` before applying any migration to an existing database.
+The application role needs access to the base tables and the
+[social tables](../tools/social_grants.sql). The grants file assumes the
+development role name. Adapt it for your own installation.
 Set SERVER4_DB_HOST, SERVER4_DB_PORT, SERVER4_DB_NAME, SERVER4_DB_USER and
 SERVER4_DB_PASSWORD plus SERVER4_JWT_SECRET in the process environment.
 For Ubuntu, see [Infisical EU and runtime settings](docs/drift.md).
@@ -82,6 +90,7 @@ validate tables or run migrations. The legacy users.json file is ignored.
 ## Reference
 
 - [Development standards](docs/standards.md) and [compatibility](docs/compatibility.md)
+- [System guide](../docs/architecture.md) and [social operations](docs/phase4.md)
 - [Data contracts](docs/data-contracts.md) and [request flow](docs/data-flow.md)
 - [Authentication](docs/authentication.md) and [room state](docs/room-refactor.md)
 - [Open work](../TODO.md) and [handoff](../AGENTSNOTES.md)

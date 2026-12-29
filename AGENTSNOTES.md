@@ -1,6 +1,7 @@
 # Server 4 handoff
 
-Branch `dev-build`. Phase 4 social features deployed on one.com. See [TODO](TODO.md) for
+Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
+Phase 4 social features deployed on one.com. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
 
