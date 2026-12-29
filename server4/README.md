@@ -31,6 +31,20 @@ events. The VPS tab computes rates between polls on the Ubuntu default interface
 CPU, memory, disk and network are VPS-wide. History lives in the running panel.
 Apply migrations 001–004 and the updated grants before running Server 4 with 0.2.4.
 
+## Git
+
+The Git tab shares the selected project root with Deployment. Review each diff and select whole files before **Commit selected**. Unselected staged files stay staged. Partial staging, conflicts, linked files, files over 8 MiB and common private filenames require separate review outside the panel. Renames appear as a deletion and an addition. Review content for secrets before committing.
+
+**Push to dev-build** fetches the project branch, shows outgoing commit subjects and checks the range again before pushing. It never force-pushes, merges or deploys code. Both origin URLs must match the project's HTTPS URL. Run `python -m unittest tools.test_panel_git -v` for local Git tests.
+
+## Backups and releases
+
+**Backups** creates PostgreSQL custom archives on Ubuntu, encrypts new files with AES-256-GCM and verifies each file before listing it. Verification authenticates encrypted archives and reads the full dump with pg_restore without applying it. Legacy dumps remain in their original format. The panel has no automatic retention or restore action.
+
+Store off-host copies of the archives from `~/.local/state/server4/backups`. Secure the separate `~/.config/server4/backup.key` created at first backup and preserve `positions.key` independently. The database dump does not contain these keys or PostgreSQL cluster roles. Rehearse recovery against a disposable database.
+
+[Windows releases](../client/README.md#build-and-publish-on-windows) compare migration IDs and SQL files before publication. Checks cannot detect unrecorded manual schema changes. Neither the backup action nor publishing applies migrations.
+
 ## Deployment and Users
 
 Choose the trusted local repository root under **Deployment**. **Run tests** snapshots the server, migrations, selected client modules, tests and tools, including uncommitted files. Test data runs in a disposable PostgreSQL cluster. Uploaded Python runs as the Ubuntu operator, so only select trusted code. The displayed bundle identifier is a shortened SHA-256 digest.

@@ -47,6 +47,12 @@ The tests use simulated network calls and temporary files. Running the app from 
 
 ## Build and publish on Windows
 
+Use **Releases** in the local Server 4 Control Panel. Select the project under **Deployment** first. Enter a unique increasing numeric version, optional title and notes. The test-release checkbox defaults to on. Both test and stable releases can trigger update offers.
+
+**Build & sign** stages the latest pushed dev-build commit available locally, overrides the version only in staging, runs desktop tests, builds the EXE and signs the update manifest. The minimum version comes from the staged server configuration. **Review & publish** checks migration status, prompts for approval and validates both uploads before publishing the GitHub draft. Rebuild if dev-build moves. See the [operator workflow](../ARBEIDSFLYT.md).
+
+### Manual alternative
+
 Set the version in [__init__.py](__init__.py). Close any running copy of the executable you intend to replace.
 
 ```powershell

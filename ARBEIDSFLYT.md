@@ -17,6 +17,49 @@ bruker rollen `server4_app`. Dette er ikke antall innloggede personer.
 Panelet viser tabellnavn og filtrerte logghendelser i UTC. **Refresh** oppdaterer
 med én gang. Ved SSH-feil betyr **Unknown** at statusen ikke kunne kontrolleres.
 
+## Commit og push fra Git-fanen
+
+1. Velg **Git → Choose folder** og prosjektroten. Mappen deles med Deployment og Releases.
+   **Refresh files** oppdaterer listen over lokale endringer i `dev-build`.
+2. Klikk en fil for å se forskjellen fra siste commit. Kryss av hele filer som skal
+   med. Ved flytting velger du både gammel og ny sti. Delvis klargjorte filer,
+   konflikter og enkelte sensitive filtyper er låst. Sjekk alltid diffen for hemmeligheter.
+3. Skriv en commit-melding og velg **Commit selected**. Kontroller listen før du
+   bekrefter. Andre filer som allerede er klargjort i Git, blir liggende urørt.
+4. Velg **Push to dev-build** for å hente status fra GitHub og se alle upushede
+   commits. Godkjenn listen for å sende dem til `origin/dev-build`. Hvis GitHub
+   har endringer du mangler, må du integrere dem før du prøver igjen.
+5. Gå til **Releases** eller **Deployment** når du vil publisere eller installere.
+   Ingen av disse skjer automatisk ved push.
+
+## Sikkerhetskopier
+
+Åpne **Backups** og velg **Create backup**. Panelet tar en full kopi av
+`server4_dev`, krypterer den og kontrollerer arkivet. **Verify selected** kontrollerer
+en eksisterende fil uten å gjenopprette databasen. Eldre `.dump`-filer beholder
+opprinnelig format. Panelet sletter ingen kopier.
+
+Arkivene ligger i `~/.local/state/server4/backups` på Ubuntu. Første backup
+oppretter `~/.config/server4/backup.key`. Ta også vare på `positions.key` for
+leseposisjoner, sperringer og revisjonslogg. Oppbevar nøklene separat fra kopiene,
+utenfor Git og VPS-en. En filsjekk erstatter ikke en gjenopprettingstest.
+
+## Publiser klienten
+
+1. Push ønsket kode til `dev-build`. Velg prosjektmappen i **Deployment**.
+   Klienten bygges fra siste pushede commit. Denne må også finnes lokalt.
+2. Under **Releases** velger du versjon (f.eks. `0.3.0`), valgfritt navn og notater.
+   **Test release** er på som standard. Testutgaver vises også i oppdateringsdialogen.
+3. **Build & sign** tester og bygger i en midlertidig kopi. Versjonen endres bare i kopien.
+   Windows-nøkkelen signerer oppdateringsfilen. **Open build** viser resultatet lokalt.
+   Fullfør gjennomgangen i samme paneløkt.
+4. **Review & publish** sammenligner registrerte migreringer i PostgreSQL og
+   SQL-filer i utgivelsen, på Ubuntu og i arbeidsmappen. Ved avvik må du bekrefte
+   en ekstra advarsel. Vurder backup og migrering før du fortsetter.
+5. Bekreft publisering til GitHub. Panelet sjekker begge opplastede filer før utkastet
+   blir offentlig. Ved feil, sjekk GitHub Releases og utkast før nytt forsøk.
+   Publisering endrer verken databasen, Git-grenen eller installert serverkode.
+
 ## Oppdater serveren fra panelet
 
 1. Åpne **Deployment → Choose folder** og velg prosjektmappen som inneholder `run_server.py`.

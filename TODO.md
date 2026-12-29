@@ -2,6 +2,11 @@
 
 ## Next development tasks
 
+- [x] Add selective local commits, diff previews and separate reviewed dev-build pushes.
+
+- [x] Add encrypted backup creation, verification and GitHub publication with migration review.
+- [ ] Arrange off-host backups and separate key recovery. Rehearse restoration in isolation.
+
 - [x] Add tested SSH deployment, account roles, bans and session termination.
 - [x] Move message controls to a context menu and hide deleted posts.
 

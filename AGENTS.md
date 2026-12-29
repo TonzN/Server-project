@@ -4,6 +4,9 @@ Read [AGENTSNOTES.md](AGENTSNOTES.md) first. Check `git status -sb` and the
 relevant diff. Follow the module map and open only the code, docs and tests
 needed for the task. Verify notes against code before relying on them.
 
+- The owner handles Git pushes, deployments, backups, migrations, client
+  builds, signing and publication. Do not perform these unless explicitly
+  requested for the current task. Flag new migrations in the handoff.
 - Work on Server 4 in `dev-build`. Keep Server 3 and its Ubuntu checkout intact.
 - Ask the owner before making architectural changes. Describe the proposed
   change, reason and impact, then wait for approval. This includes moving

@@ -25,6 +25,7 @@ def build() -> None:
                     "--name", "Server 4 Control Panel", "--paths", str(root),
                     "--specpath", str(work), "--workpath", str(work), "--icon", str(icon),
                     "--add-data", f"{svg};client", "--add-data", f"{root / 'tools/panel_probe.py'};tools",
+                    "--add-data", f"{root / 'tools/panel_backups.py'};tools",
                     str(root / "server_panel.py")], cwd=root, check=True)
 
 

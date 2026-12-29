@@ -1,5 +1,6 @@
 """Windows operations panel for the installed Server 4 service."""
 from datetime import datetime
+from pathlib import Path
 import subprocess
 import sys
 
@@ -13,6 +14,10 @@ from run_server import ROOT
 from tools.panel_ssh import release, request
 from tools.panel_admin import Deployment, Users
 from tools.panel_views import Views
+from tools.panel_managers import Backups, Releases, perform
+from tools.panel_release import Notice
+from tools.panel_git_view import GitView
+from tools import panel_git
 
 STYLE = """
 QWidget {background:#10141e;color:#edf1fb;font:10pt 'Segoe UI'}
@@ -31,7 +36,7 @@ QPushButton#stop {background:#943c50}
 QPushButton:hover {border:1px solid #c4caff;padding:8px 17px}
 QPushButton:disabled {background:#252c40;color:#7d899f}
 QTabWidget::pane {border:0;padding-top:10px}
-QTabBar::tab {padding:10px 11px;color:#a9b5c9;background:#10141e;border-bottom:2px solid #303952}
+QTabBar::tab {padding:10px 9px;color:#a9b5c9;background:#10141e;border-bottom:2px solid #303952}
 QTabBar::tab:selected {color:#ffffff;border-bottom:2px solid #948aff;background:#1d2435}
 QLineEdit {background:#191f2e;border:1px solid #303952;border-radius:6px;padding:8px}
 QSplitter::handle {background:#10141e}
@@ -47,13 +52,28 @@ class Operation(QThread):
         self.folder = folder
         self.tested = tested
         self.output = ""
+        self.result = {}
         self.report = None
         self.failure = "Could not read server status. Check SSH and your network."
 
     def run(self) -> None:
         """Keep diagnostic details on the host."""
         try:
-            if self.action in ("test", "deploy"):
+            if self.action == "manage":
+                self.report = request()
+                try:
+                    if self.command["kind"] == "git":
+                        self.result = panel_git.perform(Path(self.folder), self.command["task"])
+                    else:
+                        self.result = perform(self.command)
+                except Notice as error:
+                    self.result = {"error": str(error)}
+                except Exception:
+                    self.result = {"error": "Operation not confirmed. Check connectivity, permissions and project setup."}
+                if self.command["kind"] in ("build", "backup", "verify", "publish"):
+                    self.report = None
+                    self.report = request()
+            elif self.action in ("test", "deploy"):
                 try:
                     self.tested, self.output = release(self.action, self.folder, self.tested)
                 except (OSError, ValueError, subprocess.SubprocessError):
@@ -79,7 +99,7 @@ class Panel(QWidget):
         self.setWindowIcon(QIcon(str(ROOT / "client/superapp.svg")))
         self.setWindowTitle("Server 4  ·  Control panel")
         self.setMinimumSize(870, 510)
-        self.resize(1120, 690)
+        self.resize(1220, 720)
         self.setStyleSheet(STYLE)
         page = QVBoxLayout(self)
         page.setContentsMargins(24, 20, 24, 18)
@@ -128,7 +148,16 @@ class Panel(QWidget):
         self.accounts = Users()
         self.deployment = Deployment()
         self.views.insertTab(1, self.accounts, "Users")
+        self.git = GitView(self.deployment)
+        self.views.addTab(self.git, "Git")
+        self.git.requested.connect(lambda task: self.submit("manage", {"kind": "git", "task": task}))
         self.views.addTab(self.deployment, "Deployment")
+        self.backups = Backups()
+        self.releases = Releases(self.deployment)
+        self.views.addTab(self.backups, "Backups")
+        self.views.addTab(self.releases, "Releases")
+        for page_widget in (self.backups, self.releases):
+            page_widget.requested.connect(lambda task: self.submit("manage", task))
         self.accounts.requested.connect(lambda data: self.submit("status", data))
         self.deployment.requested.connect(self.submit)
         self.views.currentChanged.connect(self.tab_changed)
@@ -171,11 +200,15 @@ class Panel(QWidget):
             self.timer.start()
 
     def tab_changed(self, _: int) -> None:
-        """Load account information only on the operator tab."""
+        """Fetch only the management data needed by the selected tab."""
         if self.views.currentWidget() == self.accounts:
             self.submit("status", {"action": "accounts"})
         else:
             self.accounts.tree.clear()
+            if self.views.currentWidget() == self.git:
+                self.git.refresh()
+            if self.views.currentWidget() == self.backups and not self.job:
+                self.submit("manage", {"kind": "backups"})
 
     def submit(self, action: str = "status", command: dict | None = None) -> None:
         """Do not overlap polling, start and stop operations."""
@@ -188,13 +221,28 @@ class Panel(QWidget):
         self.timer.stop()
         if action == "status" and command is None and self.views.currentWidget() == self.accounts:
             command = {"action": "accounts"}
+        if action == "manage":
+            kind = command["kind"]
+            messages = {"backups": "Reading backup list…", "backup": "Creating and verifying encrypted backup…",
+                        "verify": "Checking backup integrity…", "build": "Testing, building and signing locally…",
+                        "review": "Checking GitHub and database migrations…", "publish": "Publishing approved release…"}
+            if kind == "git":
+                self.git.note.setText("Checking Git state…")
+            elif kind in ("backups", "backup", "verify"):
+                self.backups.status.setText(messages[kind])
+            else:
+                self.releases.status.setPlainText(messages[kind])
+        self.git.setEnabled(action == "status")
+        self.backups.setEnabled(action == "status")
+        self.releases.setEnabled(action == "status")
         if action in ("test", "deploy"):
             self.deployment.report.setPlainText("Running isolated tests on Ubuntu…")
         self.deployment.setEnabled(action == "status")
-        self.accounts.setEnabled(not command or command["action"] == "accounts")
+        self.accounts.setEnabled(action == "status" and (not command or command.get("action") == "accounts"))
         for btn in (self.refresh, self.start, self.stop):
             btn.setEnabled(False)
         self.note.setText({"start": "Starting installed version…", "stop": "Stopping server…",
+                           "manage": "Operator task in progress…",
                            "test": "Testing local files on Ubuntu…",
                            "deploy": "Testing package, checking migrations and verifying startup…",
                            "status": "Checking Ubuntu over SSH…"}[action])
@@ -210,13 +258,16 @@ class Panel(QWidget):
             self.close()
             return
         self.refresh.setEnabled(True)
+        self.git.setEnabled(True)
+        self.backups.setEnabled(True)
+        self.releases.setEnabled(True)
         self.accounts.setEnabled(True)
         self.deployment.setEnabled(True)
         if job.output:
             self.deployment.report.setPlainText(job.output)
             self.deployment.tested = job.tested
             self.deployment.deploy.setEnabled(bool(job.tested))
-        if job.command and self.views.currentWidget() == self.accounts and job.report is not None:
+        if job.action == 'status' and job.command and self.views.currentWidget() == self.accounts and job.report is not None:
             self.accounts.display(job.report.get("accounts"), job.report.get("operation"))
         if job.report is None:
             self.unknown()
@@ -228,6 +279,20 @@ class Panel(QWidget):
             self.display(job.report)
             if not self.isVisible():
                 self.show()
+        if job.action == "manage":
+            if job.command["kind"] == "git":
+                self.git.display(job.command["task"], job.result)
+            elif job.command["kind"] in ("backup", "backups", "verify"):
+                if "error" in job.result:
+                    self.backups.status.setText(job.result["error"])
+                else:
+                    self.backups.display(job.result)
+            elif "error" in job.result:
+                self.releases.status.setPlainText(job.result["error"])
+            else:
+                self.releases.display(job.command, job.result)
+            if self.job:
+                return
         if self.pending:
             pending, self.pending = self.pending, None
             self.submit(*pending)
@@ -275,7 +340,7 @@ class Panel(QWidget):
 
     def closeEvent(self, event: object) -> None:
         """Close only the local window after any pending worker exits."""
-        if self.job and self.job.action in ("test", "deploy"):
+        if self.job and self.job.action in ("test", "deploy", "manage"):
             event.ignore()
             self.note.setText("Wait for the current operation to finish before closing.")
             return

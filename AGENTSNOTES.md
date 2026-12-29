@@ -25,6 +25,11 @@ Minimum 0.2.4. Migrations 001–004 and private positions.key required.
 See [session and unread rules](server4/docs/session-and-unread.md). See [signed update workflow](client/README.md) before releasing.
 
 - SSH-only accounts: server4/operator_controls.py. [Deployment and roles](server4/README.md#deployment-and-users).
+- Owner handles releases and deployment. See [panel workflow](ARBEIDSFLYT.md).
+- Git tab: tools/panel_git.py and tools/panel_git_view.py. Run
+  python -m unittest tools.test_panel_git -v with disposable local remotes.
+- Backups and releases: tools/panel_managers.py, panel_backups.py and
+  panel_release.py. Test with python -m unittest tools.test_managers -v.
 - Operator EXE: python -m tools.build_panel. See server_panel.py and tools/panel_*.py.
 - Run from repo root. loads.py uses relative paths. Tests live in tests/.
 - `python run_server.py --logs` opens a separate Windows log viewer. Use
