@@ -2,6 +2,9 @@
 
 ## Next development tasks
 
+- [x] Add tested SSH deployment, account roles, bans and session termination.
+- [x] Move message controls to a context menu and hide deleted posts.
+
 - [x] Add SSH-gated operator views, current presence and VPS measurements.
 - [x] Support editing and deleting owned messages with encrypted deletion references.
 
@@ -14,7 +17,7 @@
 - [ ] Review existing message and profile storage, proxy logs, backups and key recovery separately.
 - [ ] Prioritize ownership transfer, moderation, blocking and reconnect.
 - [ ] Decide how the new friend inbox should interoperate with legacy DMs.
-- [x] Add signed, consent-based Windows updates and enforce client version 0.2.3.
+- [x] Add signed, consent-based Windows updates and enforce client version 0.2.4.
 - [x] Keep server and private group sidebars separate from the S4 home menu.
 - [x] Verify the published 0.2.1 → 0.2.2 updater and cached Windows launch.
 - [ ] Check native Windows notification display with notifications enabled on a test PC.
@@ -37,7 +40,7 @@
 - [x] Align PostgreSQL test tables with deployed column definitions and primary keys.
 - [x] Prepare server4_dev and server4_app with empty tables and new credentials.
 - [x] Remove tracked user fixtures, DB passwords and JWT keys from dev-build.
-- [x] Require PostgreSQL admin and matching connection for graceful shutdown.
+- [x] Restrict service shutdown and account role changes to the SSH operator.
 - [x] Test log privacy, permission changes and concurrent loopback clients.
 - [x] Verify Infisical EU readback and disable temporary writer access (No Access).
 - [ ] Schedule reader credential rotation and verify the replacement before revocation.

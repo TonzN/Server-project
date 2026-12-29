@@ -17,6 +17,18 @@ bruker rollen `server4_app`. Dette er ikke antall innloggede personer.
 Panelet viser tabellnavn og filtrerte logghendelser i UTC. **Refresh** oppdaterer
 med én gang. Ved SSH-feil betyr **Unknown** at statusen ikke kunne kontrolleres.
 
+## Oppdater serveren fra panelet
+
+1. Åpne **Deployment → Choose folder** og velg prosjektmappen som inneholder `run_server.py`.
+2. Velg **Run tests**. Koden i mappen kjøres på Ubuntu med isolerte testdata. Velg bare kode du stoler på.
+3. Kontroller resultatet. **Deploy tested build** tester den samme pakken på nytt og kontrollerer migreringene før tjenesten stoppes. Endringer etter testen krever en ny test.
+4. Bekreft frakobling av klientene. Ved oppstartsfeil forsøker panelet å gjenopprette forrige kode. Databasen endres ikke av installasjonen.
+5. Kontroller **Listening**, databaseforbindelser og innlogging i klienten.
+
+## Administrer kontoer
+
+Velg **Users**, søk etter brukernavn eller ID og velg en konto. **Set admin** og **Set basic** endrer kontorollen. De gir ingen SSH-tilgang. **End session** avslutter bare valgt økt. **Ban** avslutter aktiv økt og blokkerer innlogging til du velger **Unban**.
+
 ## Utvikling
 
 Åpne PowerShell i prosjektmappen på Windows. På denne PC-en kan du bruke
@@ -33,7 +45,7 @@ endringer, sjekk `git diff` før du fortsetter.
 
 | Jeg vil | Kjør i PowerShell | Hva skjer på Ubuntu? |
 | --- | --- | --- |
-| Åpne den nye klienten | `.\dist\SuperApp-0.2.3.exe` eller `.\.venv\Scripts\python.exe -m client` | Kobler til ved innlogging. Se [klientguiden](client/README.md). |
+| Åpne den nye klienten | `.\dist\SuperApp-0.2.4.exe` eller `.\.venv\Scripts\python.exe -m client` | Kobler til ved innlogging. Se [klientguiden](client/README.md). |
 | Teste en liten endring raskt | `.\.venv\Scripts\python.exe tests/server4_report.py` | Ingenting. Testene som krever Ubuntu hoppes over. |
 | Teste alt, inkludert database og innlogging | `python run_server.py --test` | Tester en midlertidig kopi. Den installerte serveren kan kjøre samtidig. |
 | Sjekke SSH og installerte Python-moduler | `python run_server.py --check` | Leser installert kode. Sjekker verken nye lokale endringer, database eller om serveren kjører. |
@@ -106,7 +118,7 @@ utvikling. Se [driftsguiden](server4/docs/drift.md) for tilgang og feilsøking.
 3. Vent på **Listening** i panelet. Du kan lukke terminalen når kommandoen er ferdig.
 4. Gjenta når du vil installere nye endringer. **Start server** alene synkroniserer ikke kode.
 
-Bruk [SuperApp 0.2.3 eller nyere](client/README.md) mot
+Bruk [SuperApp 0.2.4 eller nyere](client/README.md) mot
 `wss://vps-5510.onecom-cloud.one/ws`. Du trenger ingen tunnel.
 0.2.0 kan koble til, men serveren avviser innlogging og registrering.
 

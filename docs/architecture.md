@@ -1,6 +1,6 @@
 # SuperApp system architecture
 
-This guide follows **SuperApp 0.2.3** and **Server 4** on `dev-build`. It covers what happens between opening the Windows client, joining a conversation, sending a message and signing out.
+This guide follows **SuperApp 0.2.4** and **Server 4** on `dev-build`. It covers what happens between opening the Windows client, joining a conversation, sending a message and signing out.
 
 [Overview](#system-overview) · [Desktop](#desktop-client) · [Login](#connection-and-identity) · [Messages](#one-message-from-end-to-end) · [Data](#postgresql-model) · [Permissions](#access-rules) · [Operations](#deployment-and-recovery)
 
@@ -168,7 +168,8 @@ erDiagram
 | Space member | Read the space's full history, post in its channels and leave |
 | Space admin | Also invite, revoke invitations, remove ordinary members and create channels in a server |
 | Space owner | Also promote and demote admins and remove admins. Ownership transfer and owner departure are not implemented |
-| Application admin | May request controlled service shutdown after a current database role and socket check |
+| Application admin | Global account label independent of space roles. No management privileges over WebSocket |
+| SSH operator | Deploy tested code, stop the service, change account roles, ban or unban an account, end a selected session |
 
 An invitation gives no access until accepted. New members can read earlier channel history. Leaving or removal blocks subsequent requests. The desktop clears a revoked conversation on sync. Previously downloaded content cannot be recalled. Ending a friendship hides its history until the users become friends again. Space roles and the application-wide admin role are separate.
 
@@ -179,6 +180,8 @@ See the [social action reference](../server4/docs/phase4.md) for the operation n
 **Development topology.** Server 4 runs from a separate Ubuntu directory with its own database and application role. Server 3 remains a separate reference checkout. They share a listener port and must not run on that port simultaneously. This is a single-process development service. Horizontal scaling would require coordination of presence, session ownership and event delivery.
 
 **Configuration.** [loads.py](../server4/loads.py) reads settings once per process. The configured service uses a local machine identity to read database settings and a JWT secret from Infisical EU. A failed configured lookup stops startup. The desktop never needs this identity. Runtime values and release signing credentials stay outside Git.
+
+**Operator access.** [Migration 004](../server4/migrations/004_account_controls.sql) adds persistent keyed ban lookups and an encrypted operator audit. The service serializes account changes with final login. Session termination checks the current connection reference, so a selected session cannot silently target its replacement. See [operator workflow](../server4/README.md#deployment-and-users).
 
 **Schema and startup.** The maintainer applies versioned SQL separately with a schema owner. The service does not migrate the live database on startup. The launcher tests a staged copy in a disposable PostgreSQL cluster before replacing the installed directory. It retains the previous directory. A code rollback and a database restore are different operations. Verify schema compatibility and backups before either.
 

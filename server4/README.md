@@ -15,7 +15,7 @@ with the client dependencies. The panel uses the existing verified SSH connectio
 Start runs the installed code. Stop disconnects clients after confirmation.
 Closing the window leaves the service running. The panel checks systemd and
 listener ownership separately. It reads project database catalogs, session counts
-and filtered event codes only. The Ubuntu account needs noninteractive access
+and filtered event codes. The Users tab separately requests limited account fields. The Ubuntu account needs noninteractive access
 to systemctl for server4.service and psql as postgres.
 
 Build locally with `python -m tools.build_panel` using the Windows build environment.
@@ -29,7 +29,15 @@ private `.logs/online.sock` (0600). Connection and Login tabs share random
 per-connection references. Messages and Warnings filter the same recent 800
 events. The VPS tab computes rates between polls on the Ubuntu default interface.
 CPU, memory, disk and network are VPS-wide. History lives in the running panel.
-Use migration 003 and the updated grants before running Server 4 with 0.2.3.
+Apply migrations 001–004 and the updated grants before running Server 4 with 0.2.4.
+
+## Deployment and Users
+
+Choose the trusted local repository root under **Deployment**. **Run tests** snapshots the server, migrations, selected client modules, tests and tools, including uncommitted files. Test data runs in a disposable PostgreSQL cluster. Uploaded Python runs as the Ubuntu operator, so only select trusted code. The displayed bundle identifier is a shortened SHA-256 digest.
+
+**Deploy tested build** re-tests the same in-memory archive. Later local changes require another test. The installer compares migration IDs with server4_dev before stopping the service. Apply missing migrations separately after backup. The installer retains the previous directory, preserves server-managed state, restarts the service and checks that its PID owns the listener twice. A failed start attempts to restore the previous code and running state. A code rollback never reverts SQL. Verify WSS independently.
+
+**Users** requires a running Server 4. The private owner-only operator socket lists username, ID, global role, ban status and session reference. A ban disconnects the current session and persists until lifted. End session leaves future sign-ins enabled. Changes are audited with encrypted target and operation fields. Losing the read-position master key also breaks ban lookups and audit recovery, so preserve it securely. Basic and admin are account labels. Neither grants SSH privileges or changes space membership.
 
 The [service unit](../tools/server4.service) is installed at
 `/etc/systemd/system/server4.service` on one.com. It runs as administrator,

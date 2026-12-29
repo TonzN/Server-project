@@ -1,8 +1,8 @@
 # Server 4 handoff
 
 Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
-0.2.3 requires migration 003 and updated grants. See [message changes](server4/docs/phase4.md#message-changes).
-Windows upgrade checked with the 0.2.1 Qt source and the cached EXE launcher. See [TODO](TODO.md) for
+0.2.4 deployed via panel with migration 004 and updated grants. See [message changes](server4/docs/phase4.md#message-changes).
+Verified 0.2.3 update download, live WSS login and private account listing. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
 
@@ -21,9 +21,10 @@ New PyQt6 desktop app lives in [client/](client/README.md). Run from repo
 root with `python -m client`. Keep the old main checkout and EXE intact.
 Windows build: `python -m tools.build_client` writes a versioned EXE to dist/.
 Run `python -m unittest client.test_auth client.test_updates -v` for desktop tests.
-Minimum 0.2.3. Migrations 001–003 and private positions.key required.
+Minimum 0.2.4. Migrations 001–004 and private positions.key required.
 See [session and unread rules](server4/docs/session-and-unread.md). See [signed update workflow](client/README.md) before releasing.
 
+- SSH-only accounts: server4/operator_controls.py. [Deployment and roles](server4/README.md#deployment-and-users).
 - Operator EXE: python -m tools.build_panel. See server_panel.py and tools/panel_*.py.
 - Run from repo root. loads.py uses relative paths. Tests live in tests/.
 - `python run_server.py --logs` opens a separate Windows log viewer. Use

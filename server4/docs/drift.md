@@ -104,8 +104,8 @@ Applikasjonsloggen viser tidspunkt, nivå, modul og hendelse. Se etter
 `event=server_ready`, `event=login_denied` og `event=shutdown_requested`.
 Klientdata, tag, passord og rå feilmeldinger skal ikke skrives til loggen.
 
-`kill_server` krever aktiv økt på samme WebSocket og rollen admin i PostgreSQL.
-Ved godkjent stopp lukkes lytteren og klientene før databasepoolen.
+Fra 0.2.4 avvises `kill_server` og `change_permission_level` over WebSocket, også for admin.
+Bruk SSH-panelet til å stoppe tjenesten og administrere kontoer.
 Gamle `users.json` ignoreres av Server 4.
 
 Historikken i Git og den stabile Ubuntu-kopien av Server 3 er ikke omskrevet.

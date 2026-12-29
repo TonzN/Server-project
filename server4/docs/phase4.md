@@ -4,7 +4,7 @@
 
 Use `social` with `op` set to `edit` or `delete`, the message `id` and exactly one destination (`channel`, `user` or `"global":true`). Only edits include a `body` (1–4,000 characters). The service checks current membership or friendship, authenticated authorship and the target row. Global operations require subscription and a unique sender name. Deleted messages cannot be restored or edited.
 
-History includes `edited` and `deleted`. Deletion overwrites the live body with an empty string and excludes it from unread counts. The same transaction inserts a timestamp and an AES-GCM encrypted tuple of account, source table and message ID into `deletion_audit`. The derived audit key has a separate purpose label under the read position master. Preserve the original master during recovery. No original text is retained in the audit. Backups and PostgreSQL storage history may retain previous versions.
+History excludes deleted rows before applying the page limit. A targeted refresh removes a missing ID from the local timeline. Deletion overwrites the live body with an empty string and excludes it from unread counts. The same transaction inserts a timestamp and an AES-GCM encrypted tuple of account, source table and message ID into `deletion_audit`. The derived audit key has a separate purpose label under the read position master. Preserve the original master during recovery. No original text is retained in the audit. Backups and PostgreSQL storage history may retain previous versions.
 
 The response includes `id` and `public`. The `changed` refresh hint carries those two fields. Clients re-fetch affected loaded pages under normal authorization. The event log contains only an operation code.
 
