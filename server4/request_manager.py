@@ -14,16 +14,8 @@ logger = logging.getLogger(__name__)
 
 @authenticated(database=True, denied="kill_server->Unverfied token")
 async def kill_server(socket: object, token: str, *, auth_user: UserContext) -> str:
-    """Ignore client data. Only the current PostgreSQL admin connection may stop this listener."""
-    account = auth_user.account
-    if (socket is not auth_user.session["socket"] or get_user(auth_user.username) is not socket
-            or not account or account["id"] != auth_user.id):
-        return "kill_server->Unverfied token"
-    if account["permission_level"] != "admin":
-        return "kill_server->Not high enough access level"
-    logger.warning("event=shutdown_requested")
-    socket.server.close()
-    return "Server shutting down"
+    """Keep the wire key but reserve service control for the SSH operator."""
+    return "kill_server->Not high enough access level"
 
 
 @authenticated(denied="show_online_users->invalid token")

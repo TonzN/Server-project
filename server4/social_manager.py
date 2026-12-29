@@ -228,7 +228,7 @@ async def chat(db: asyncpg.Connection, uid: str, op: str, data: dict) -> tuple[d
     before = number(data, "before", 2**63-1) if "before" in data else 2**63-1
     rows = await db.fetch("""
         SELECT p.id, u.username AS author, p.body, p.sent, p.edited, p.deleted FROM posts p JOIN users u ON u.id=p.author
-        WHERE p.id<$1 AND (p.channel=$2 OR (p.author=$3 AND p.peer=$4) OR
+        WHERE NOT p.deleted AND p.id<$1 AND (p.channel=$2 OR (p.author=$3 AND p.peer=$4) OR
                             (p.author=$4 AND p.peer=$3)) ORDER BY p.id DESC LIMIT 51""",
                           before, cid, uid, peer)
     return {"posts": [dict(r, sent=r["sent"].isoformat()) for r in reversed(rows[:50])],
@@ -253,7 +253,7 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
         before = number(data, "before", 2**63-1) if "before" in data else 2**63-1
         rows = await db.fetch("""
             SELECT message_id AS id, sender AS author, message AS body, timestamp AS sent, edited, deleted
-            FROM messages WHERE receiver='global' AND message_id < $1::bigint
+            FROM messages WHERE receiver='global' AND NOT deleted AND message_id < $1::bigint
             AND NOT EXISTS (SELECT 1 FROM users WHERE username='global')
             ORDER BY message_id DESC LIMIT 51""", before)
         return {"posts": [dict(r, sent=r["sent"].isoformat()) for r in reversed(rows[:50])],

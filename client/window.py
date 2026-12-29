@@ -10,12 +10,15 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QInputDialog, QLineEdit, Q
                              QMessageBox, QPushButton, QSystemTrayIcon, QWidget)
 
 from client import __version__, updates
+from client.message_actions import DeleteDialog, message_menu
 from client.state import State
 from client.transport import ENDPOINT
 from client.widgets import STYLE, button, card, label, panel, scroll
 from client.worker import Worker
 
 ERRORS = {
+    "signed_out": "An operator ended this session. You can log in again.",
+    "banned": "This account is suspended. Contact the server operator.",
     "rate_limited": "Too many requests. Wait a moment and try again.",
     "update_required": "This version is no longer supported. Restart SuperApp to check for updates.",
     "login": "Incorrect username or password.",
@@ -333,7 +336,8 @@ class Window(QMainWindow):
             if "changed" in info:
                 if info["generation"] == self.state.generation:
                     replacements = {p["id"]: p for p in data["posts"]}
-                    self.state.posts = [replacements.get(p["id"], p) for p in self.state.posts]
+                    self.state.posts = [replacements.get(p["id"], p) for p in self.state.posts
+                                        if p["id"] != info["changed"] or p["id"] in replacements]
                     self.show_posts(False)
             elif self.state.history(info["generation"], data, info["older"]):
                 self.show_posts(info["older"])
@@ -630,6 +634,8 @@ class Window(QMainWindow):
     def modify(self, op: str, msg: dict) -> None:
         """Keep a modal dialog bound to its original conversation."""
         s = self.state
+        if not s or not any(post is msg for post in s.posts):
+            return
         generation = s.generation
         payload = dict(s.target or {"global": True}, id=msg["id"])
         if op == "edit":
@@ -640,9 +646,7 @@ class Window(QMainWindow):
                 self.notice("Enter between 1 and 4,000 characters.")
                 return
             payload["body"] = text.strip()
-        elif QMessageBox.question(self, "Delete message?", "Remove this message for everyone?",
-                                  QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                                  QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+        elif not DeleteDialog(self, msg).exec():
             return
         if self.worker and self.state is s and s.generation == generation:
             self.worker.submit(op, payload, generation=generation)
@@ -665,9 +669,10 @@ class Window(QMainWindow):
         widget, rows = panel()
         rows.setSpacing(3 if self.settings.value("compact", False, type=bool) else 12)
         self.older.setVisible(self.state.more)
-        if not self.state.posts:
+        visible = [p for p in self.state.posts if not p.get("deleted")]
+        if not visible:
             rows.addWidget(label("No messages yet. Start the conversation!", "muted"))
-        for msg in self.state.posts:
+        for msg in visible:
             line, entry = panel("card", padding=10)
             entry.setSpacing(4)
             stamp = ""
@@ -678,13 +683,12 @@ class Window(QMainWindow):
             if msg.get("edited"):
                 stamp += "    ·    Edited"
             controls.addWidget(label(msg["author"] + stamp, "online" if own else "muted"), 1)
-            if own and not msg.get("deleted"):
-                for op in ("edit", "delete"):
-                    action = button(op.title(), partial(self.modify, op, msg))
-                    action.setStyleSheet("padding: 3px 8px; background: #30364a; font-size: 12px")
-                    controls.addWidget(action)
             entry.addWidget(header)
-            body = label("Message deleted", "muted") if msg.get("deleted") else label(msg["body"])
+            body = label(msg["body"])
+            if own:
+                for part in (line, header, controls.itemAt(0).widget(), body):
+                    part.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                    part.customContextMenuRequested.connect(partial(message_menu, part, msg, self.modify))
             body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             entry.addWidget(body)
             rows.addWidget(line)

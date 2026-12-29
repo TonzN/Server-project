@@ -1,5 +1,6 @@
 """Bridge the Qt main thread and a single asyncio network loop."""
 import asyncio
+from websockets.exceptions import ConnectionClosed
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -22,6 +23,10 @@ class Worker(QThread):
             asyncio.run(self.connect_server())
         except ClientError as exc:
             self.received.emit("closed", {"code": str(exc)})
+        except ConnectionClosed as error:
+            reason = error.rcvd.reason if error.rcvd else ""
+            code = reason if reason in ("signed_out", "banned", "rate_limited") else "network"
+            self.received.emit("closed", {"code": code})
         except Exception:
             self.received.emit("closed", {"code": "network"})
 

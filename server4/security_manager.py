@@ -1,7 +1,6 @@
 import logging
 from auth_context import authenticated, UserContext
-from database_manager import db_add_user_data, db_get_user_profile
-from loads import config
+from database_manager import db_get_user_profile
 import server_utils as utils
 
 logger = logging.getLogger(__name__)
@@ -48,33 +47,5 @@ async def get_permission_level(msg, token, *, auth_user: UserContext):
 
 @authenticated(denied="change_permission_level->Invalid token")
 async def change_persmission_level(data, token, *, auth_user: UserContext):
-    """Change the permission level of a user."""
-    try: #checks if data is given in the right way
-        target_user = data[0]
-        new_access_level = data[1]
-    except:
-        return "change_permission_level->Invalid data"
-    target_userfile = await db_get_user_profile(target_user) #gets target user profile
-    if not target_userfile:
-        return "change_permission_level->Target user does not exist"
-
-    profile = auth_user.session #gets session profile from token
-    if profile: 
-        username = profile["name"]
-        userfile = await db_get_user_profile(username) #gets user profile 
-        if userfile: #double checks if user has a server profile
-            access_level = userfile["permission_level"] 
-            if not "change_to_"+new_access_level in config["access_level"]:
-                return "access_level does not exist"
-            if access_level in config["access_level"]["change_to_"+new_access_level]:
-                updated = await db_add_user_data(target_user, "permission_level", new_access_level)
-                if not updated:
-                    return "change_permission_level->Database update failed"
-                logger.info("event=permission_changed")
-                return "Success"
-            else:
-                return "Not high enough access level to do this"
-        else:
-            return "change_permission_level->Userprofile is missing"
-    else:
-        return "change_permission_level->Invalid token"
+    """Keep the legacy action key but restrict role changes to SSH operators."""
+    return "Not high enough access level to do this"

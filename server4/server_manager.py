@@ -27,6 +27,7 @@ from server_utils import get_id, get_user_profile
 from social_manager import social
 from traffic import Traffic
 from operations import presence_socket
+import operator_controls
 import secrets
 import read_positions
 
@@ -106,7 +107,7 @@ def clear_connection(socket: object, username: str | None) -> None:
             disconnect_member(name)
 
 
-async def set_client(userdata: dict, token: str) -> bool:
+async def set_client(userdata: dict, token: str) -> bool | str:
     """Verify credentials, reject duplicate connections and start a clean session."""
     if not isinstance(userdata, dict) or "username" not in userdata or "socket" not in userdata:
         return False
@@ -120,19 +121,23 @@ async def set_client(userdata: dict, token: str) -> bool:
     if not payload or not userfile:
         return False
 
-    # Check ownership after the final await. A closed connection may still be unwinding.
-    previous = get_user(username) or get_session_socket(username)
-    if previous is not None:
-        if getattr(previous, "close_code", None) is None:
-            return False
-        clear_connection(previous, username)
-    else:
-        disconnect_member(username)
+    async with operator_controls.account_lock:
+        if await operator_controls.banned(userfile["id"]):
+            return "banned"
+        socket.account_id = userfile["id"]
+        # Check ownership after the final await. A closed connection may still be unwinding.
+        previous = get_user(username) or get_session_socket(username)
+        if previous is not None:
+            if getattr(previous, "close_code", None) is None:
+                return False
+            clear_connection(previous, username)
+        else:
+            disconnect_member(username)
 
-    profile = build_session_profile(userfile, socket, time.time())
-    add_profile(payload["session_key"], profile)
-    add_room_invite(username)
-    return True
+        profile = build_session_profile(userfile, socket, time.time())
+        add_profile(payload["session_key"], profile)
+        add_room_invite(username)
+        return True
 
 
 async def safe_client_disconnect(client_socket, loop, username, token):
@@ -185,6 +190,8 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
 
     try:
         data = await asyncio.wait_for(websocket.recv(), timeout=recieve_timout) #format: action: ... data: ...
+        if getattr(websocket, "revoked", False) is True:
+            return "Client closed"
         if not traffic.allow("packets", guard.ip, 300, 100):
             await websocket.close(1008, "rate_limited")
             return "Client closed"
@@ -402,7 +409,7 @@ async def run_server() -> None:
     """Close the listener and finish connection handlers before releasing the pool."""
     async with websockets.serve(client_handler, HOST, PORT, ping_interval=None, max_size=65536, max_queue=16) as server:
         logger.info("event=server_ready WebSocket Server running on ws://%s:%s", HOST, PORT)
-        async with presence_socket(Path(".logs")):
+        async with presence_socket(Path(".logs")), operator_controls.control_socket(Path(".logs")):
             await server.wait_closed()
 
 

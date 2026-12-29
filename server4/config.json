@@ -1,7 +1,7 @@
 {
     "HOST": "127.0.0.1",
     "PORT": 8765,
-    "minimum_client_version": "0.2.3",
+    "minimum_client_version": "0.2.4",
     "run_server": true,
     "user_capacity": 100,
     "client_cmds": {

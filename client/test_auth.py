@@ -58,20 +58,36 @@ class AuthTests(unittest.TestCase):
         w.show_posts(False)
         self.app.processEvents()
         w.worker.submit.reset_mock()
+        from PyQt6.QtWidgets import QMenu
+        from client.message_actions import DeleteDialog
+        self.assertFalse(any(b.text() in ("Edit", "Delete") for b in w.timeline.findChildren(QPushButton)))
+        self.assertEqual(len([x for x in w.timeline.findChildren(QLabel) if x.text() == "fixture"]), 2)
+        own = next(x for x in w.timeline.findChildren(QLabel) if x.text() == "fixture"
+                   and x.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu)
+
+        def choose(text: str) -> None:
+            """Use the real context menu."""
+            own.customContextMenuRequested.emit(own.rect().center())
+            self.app.processEvents()
+            menu = next(m for m in w.findChildren(QMenu) if m.isVisible())
+            item = next(a.defaultWidget() for a in menu.actions() if a.defaultWidget().text() == text)
+            item.click()
+
         with patch("client.window.QInputDialog.getMultiLineText", return_value=("change", True)):
-            self.click("Edit")
+            choose("Edit message")
         w.worker.submit.assert_called_once_with("edit", {"global": True, "id": 1, "body": "change"},
                                                 generation=w.state.generation)
-        from PyQt6.QtWidgets import QMessageBox
-        with patch("client.window.QMessageBox.question", return_value=QMessageBox.StandardButton.Cancel):
-            self.click("Delete")
+        with patch.object(DeleteDialog, "exec", return_value=0):
+            choose("Delete message")
         self.assertEqual(w.worker.submit.call_count, 1)
-        with patch("client.window.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
-            self.click("Delete")
+        with patch.object(DeleteDialog, "exec", return_value=1):
+            choose("Delete message")
         w.worker.submit.assert_called_with("delete", {"global": True, "id": 1}, generation=w.state.generation)
         w.receive("social_event", {"event": "changed", "public": True, "id": 1})
         w.worker.submit.assert_called_with("global_history", {"before": 2}, generation=w.state.generation,
                                            changed=1)
+        w.reply(dict(op="global_history", changed=1, generation=w.state.generation, data={"posts": []}))
+        self.assertFalse(any(row["id"] == 1 for row in w.state.posts))
 
     def test_notifications(self) -> None:
         """A hidden chat stays unread and a visible one only acknowledges loaded rows."""

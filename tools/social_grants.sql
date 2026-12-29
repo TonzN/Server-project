@@ -1,4 +1,4 @@
--- Run as schema owner after migrations 001 through 003 on server4_dev.
+-- Run as schema owner after migrations 001 through 004 on server4_dev.
 GRANT SELECT, INSERT, UPDATE, DELETE ON friendships, memberships TO server4_app;
 GRANT SELECT, INSERT, DELETE ON invitations TO server4_app;
 -- Space administration uses SELECT FOR UPDATE to serialize membership changes.
@@ -9,3 +9,6 @@ GRANT SELECT, INSERT, UPDATE ON read_positions TO server4_app;
 GRANT UPDATE (body, edited, deleted) ON posts TO server4_app;
 GRANT UPDATE (message, edited, deleted) ON messages TO server4_app;
 GRANT INSERT ON deletion_audit TO server4_app;
+GRANT SELECT, INSERT, DELETE ON account_bans TO server4_app;
+GRANT INSERT ON operator_audit TO server4_app;
+GRANT UPDATE (permission_level) ON users TO server4_app;

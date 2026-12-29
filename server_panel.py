@@ -10,7 +10,8 @@ from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMessage
                              QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from run_server import ROOT
-from tools.panel_ssh import request
+from tools.panel_ssh import release, request
+from tools.panel_admin import Deployment, Users
 from tools.panel_views import Views
 
 STYLE = """
@@ -30,7 +31,7 @@ QPushButton#stop {background:#943c50}
 QPushButton:hover {border:1px solid #c4caff;padding:8px 17px}
 QPushButton:disabled {background:#252c40;color:#7d899f}
 QTabWidget::pane {border:0;padding-top:10px}
-QTabBar::tab {padding:10px 15px;color:#a9b5c9;background:#10141e;border-bottom:2px solid #303952}
+QTabBar::tab {padding:10px 11px;color:#a9b5c9;background:#10141e;border-bottom:2px solid #303952}
 QTabBar::tab:selected {color:#ffffff;border-bottom:2px solid #948aff;background:#1d2435}
 QLineEdit {background:#191f2e;border:1px solid #303952;border-radius:6px;padding:8px}
 QSplitter::handle {background:#10141e}
@@ -38,17 +39,29 @@ QSplitter::handle {background:#10141e}
 
 
 class Operation(QThread):
-    def __init__(self, action: str) -> None:
+    def __init__(self, action: str, command: dict | None, folder: str, tested: bytes | None) -> None:
         """Run one serialized SSH operation off the UI thread."""
         super().__init__()
         self.action = action
+        self.command = command
+        self.folder = folder
+        self.tested = tested
+        self.output = ""
         self.report = None
         self.failure = "Could not read server status. Check SSH and your network."
 
     def run(self) -> None:
         """Keep diagnostic details on the host."""
         try:
-            self.report = request(self.action)
+            if self.action in ("test", "deploy"):
+                try:
+                    self.tested, self.output = release(self.action, self.folder, self.tested)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    self.tested = None
+                    self.output = "Could not confirm the result. Verify project files and service status."
+                self.report = request()
+            else:
+                self.report = request(self.action, self.command)
         except subprocess.TimeoutExpired:
             self.failure = "SSH timed out. Refresh to verify the current state."
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -61,6 +74,7 @@ class Panel(QWidget):
         """Build the service, database and event views."""
         super().__init__()
         self.job = None
+        self.pending = None
         self.closing = False
         self.setWindowIcon(QIcon(str(ROOT / "client/superapp.svg")))
         self.setWindowTitle("Server 4  ·  Control panel")
@@ -111,6 +125,13 @@ class Panel(QWidget):
         self.tree.setColumnWidth(0, 229)
         self.tree.setColumnWidth(1, 80)
         self.views = Views(self.tree)
+        self.accounts = Users()
+        self.deployment = Deployment()
+        self.views.insertTab(1, self.accounts, "Users")
+        self.views.addTab(self.deployment, "Deployment")
+        self.accounts.requested.connect(lambda data: self.submit("status", data))
+        self.deployment.requested.connect(self.submit)
+        self.views.currentChanged.connect(self.tab_changed)
         page.addWidget(self.views, 1)
         self.note = QLabel()
         self.note.setTextFormat(Qt.TextFormat.PlainText)
@@ -149,16 +170,35 @@ class Panel(QWidget):
         else:
             self.timer.start()
 
-    def submit(self, action: str = "status") -> None:
+    def tab_changed(self, _: int) -> None:
+        """Load account information only on the operator tab."""
+        if self.views.currentWidget() == self.accounts:
+            self.submit("status", {"action": "accounts"})
+        else:
+            self.accounts.tree.clear()
+
+    def submit(self, action: str = "status", command: dict | None = None) -> None:
         """Do not overlap polling, start and stop operations."""
-        if self.job or self.closing:
+        if self.closing:
+            return
+        if self.job:
+            if command is not None or action != "status":
+                self.pending = (action, command)
             return
         self.timer.stop()
+        if action == "status" and command is None and self.views.currentWidget() == self.accounts:
+            command = {"action": "accounts"}
+        if action in ("test", "deploy"):
+            self.deployment.report.setPlainText("Running isolated tests on Ubuntu…")
+        self.deployment.setEnabled(action == "status")
+        self.accounts.setEnabled(not command or command["action"] == "accounts")
         for btn in (self.refresh, self.start, self.stop):
             btn.setEnabled(False)
         self.note.setText({"start": "Starting installed version…", "stop": "Stopping server…",
+                           "test": "Testing local files on Ubuntu…",
+                           "deploy": "Testing package, checking migrations and verifying startup…",
                            "status": "Checking Ubuntu over SSH…"}[action])
-        self.job = Operation(action)
+        self.job = Operation(action, command, self.deployment.folder.text(), self.deployment.tested)
         self.job.finished.connect(self.finish)
         self.job.start()
 
@@ -170,6 +210,14 @@ class Panel(QWidget):
             self.close()
             return
         self.refresh.setEnabled(True)
+        self.accounts.setEnabled(True)
+        self.deployment.setEnabled(True)
+        if job.output:
+            self.deployment.report.setPlainText(job.output)
+            self.deployment.tested = job.tested
+            self.deployment.deploy.setEnabled(bool(job.tested))
+        if job.command and self.views.currentWidget() == self.accounts and job.report is not None:
+            self.accounts.display(job.report.get("accounts"), job.report.get("operation"))
         if job.report is None:
             self.unknown()
             self.hide()
@@ -180,6 +228,10 @@ class Panel(QWidget):
             self.display(job.report)
             if not self.isVisible():
                 self.show()
+        if self.pending:
+            pending, self.pending = self.pending, None
+            self.submit(*pending)
+            return
         self.timer.start(1500 if job.action == "start" else 7000)
 
     def display(self, data: dict) -> None:
@@ -223,6 +275,10 @@ class Panel(QWidget):
 
     def closeEvent(self, event: object) -> None:
         """Close only the local window after any pending worker exits."""
+        if self.job and self.job.action in ("test", "deploy"):
+            event.ignore()
+            self.note.setText("Wait for the current operation to finish before closing.")
+            return
         self.timer.stop()
         if self.job:
             self.closing = True

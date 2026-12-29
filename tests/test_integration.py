@@ -261,7 +261,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.social(b, "edit", "forbidden", channel=cid, id=post, body="no")
         await self.social(a, "edit", channel=cid, id=post, body="yes")
         await self.social(a, "delete", channel=cid, id=post)
-        self.assertTrue((await self.social(b, "history", channel=cid))["posts"][0]["deleted"])
+        self.assertFalse((await self.social(b, "history", channel=cid))["posts"])
         self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM posts WHERE body='' AND deleted"), 2)
         self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM deletion_audit"), 2)
 
@@ -278,8 +278,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.social(a, "edit", body="changed", **target)
         self.assertEqual((await self.social(b, "global_history"))["posts"][0]["body"], "changed")
         await self.social(a, "delete", **target)
-        row = (await self.social(b, "global_history"))["posts"][0]
-        self.assertTrue(row["deleted"] and row["body"] == "")
+        self.assertFalse((await self.social(b, "global_history"))["posts"])
+        self.assertTrue(await self.pool.fetchval("SELECT deleted AND message='' FROM messages WHERE message_id=$1", mid))
         self.assertFalse((await self.social(b, "sync"))["unread"])
         self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM deletion_audit"), 1)
 
@@ -400,7 +400,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_client_version(self) -> None:
         """Reject absent, outdated and malformed versions before any database changes."""
-        for version in (None, "0.2.0", "0.2.1", "0.2.2", "invalid"):
+        for version in (None, "0.2.0", "0.2.1", "0.2.2", "0.2.3", "invalid"):
             ws, token = await self.connect()
             data = dict(username="test", password="fixture-only")
             if version is not None:
@@ -617,7 +617,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call(ada, "ping", "ping"), "pong")
 
     async def test_role_permissions(self) -> None:
-        """Verify denied self-promotion and permitted role changes against PostgreSQL."""
+        """WebSocket clients cannot change any global account role."""
         ada = await self.existing_user("ada")
         bob = await self.existing_user("bob")
         change = "change_permission_level"
@@ -625,10 +625,50 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                          "Not high enough access level to do this")
         self.assertEqual(await self.call(ada, "get_permission_level", []), "basic")
         await db.db_add_user_data("bob", "permission_level", "admin")
-        self.assertEqual(await self.call(bob, change, ["ada", "admin"]), "Success")
-        self.assertEqual(await self.call(ada, "get_permission_level", []), "admin")
-        self.assertEqual(await self.call(bob, change, ["ada", "basic"]), "Success")
+        self.assertEqual(await self.call(bob, change, ["ada", "admin"]),
+                         "Not high enough access level to do this")
         self.assertEqual(await self.call(ada, "get_permission_level", []), "basic")
+
+    async def test_operator_controls(self) -> None:
+        """Verify private operator commands, stale selection protection and persistent bans."""
+        from operator_controls import control_socket
+        path = self.root / "control"
+        path.mkdir(mode=0o700, exist_ok=True)
+        a = await self.register("ada")
+
+        async def call(action: str, **values) -> dict:
+            """Use the actual private socket."""
+            reader, writer = await asyncio.open_unix_connection(str(path / "operator.sock"))
+            try:
+                writer.write(json.dumps(dict(action=action, **values)).encode() + b"\n")
+                return json.loads(await asyncio.wait_for(reader.read(), 4))
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        async with control_socket(path):
+            self.assertEqual((path / "operator.sock").stat().st_mode & 0o777, 0o600)
+            row = (await call("accounts"))["accounts"][0]
+            self.assertEqual(set(row), {"id", "name", "role", "banned", "session"})
+            uid = row["id"]
+            self.assertFalse((await call("role", id=uid, role="owner", previous="basic"))["ok"])
+            self.assertTrue((await call("role", id=uid, role="admin", previous="basic"))["ok"])
+            self.assertEqual(await self.call(a, "get_permission_level", []), "admin")
+            self.assertTrue((await call("role", id=uid, role="basic", previous="admin"))["ok"])
+            self.assertTrue((await call("disconnect", id=uid, session=row["session"]))["ok"])
+            await asyncio.wait_for(a[0].wait_closed(), 3)
+            b = await self.sign_in("ada")
+            self.assertFalse((await call("disconnect", id=uid, session=row["session"]))["ok"])
+            self.assertTrue((await call("ban", id=uid))["ok"])
+            await asyncio.wait_for(b[0].wait_closed(), 3)
+            c = await self.connect()
+            credentials = {"username": "ada", "password": "fixture-only"}
+            self.assertEqual(await self.call(c, "veus", credentials), "1")
+            self.assertEqual(await self.call(c, "set_user", credentials), "banned")
+            self.assertTrue((await call("accounts"))["accounts"][0]["banned"])
+            self.assertTrue((await call("unban", id=uid))["ok"])
+            await self.sign_in("ada")
+            self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM operator_audit"), 5)
 
     async def test_parallel_clients(self) -> None:
         """Run concurrent loopback requests and verify each identity and cleanup."""
@@ -647,7 +687,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(db._user_profiles)
 
     async def test_admin_shutdown(self) -> None:
-        """Check ownership, database authorization, graceful shutdown and cleanup."""
+        """Reject shutdown even from a signed-in app admin."""
         ada = await self.existing_user("ada")
         bob = await self.existing_user("bob")
         await self.call(ada, "join_group_chat", ["global"])
@@ -657,12 +697,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call((bob[0], ada[1]), "kill_server", []),
                          "unauthorized")
         self.assertEqual(await self.call(bob, "ping", []), "pong")
-        with self.assertLogs("request_manager", level="WARNING"):
-            self.assertEqual(await self.call(ada, "kill_server", []), "Server shutting down")
-        await asyncio.wait_for(self.listener.wait_closed(), 5)
-        self.assertFalse(db.get_all_online_users())
-        self.assertFalse(groups.get_group("global").users)
-        self.assertFalse(db._user_profiles)
+        self.assertEqual(await self.call(ada, "kill_server", []),
+                         "kill_server->Not high enough access level")
+        self.assertEqual(await self.call(ada, "ping", []), "pong")
 
     async def test_revoked_shutdown(self) -> None:
         """Recheck the role on every shutdown request."""

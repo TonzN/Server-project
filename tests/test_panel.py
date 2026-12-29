@@ -21,6 +21,20 @@ class PanelTests(unittest.TestCase):
                       "PreferredAuthentications=publickey"):
             self.assertIn(value, args)
 
+    def test_panel_package(self) -> None:
+        """Only allow deploying the immutable test artifact and preserve failure codes."""
+        with patch.object(panel_ssh.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=b"[OK]  fixture")) as run:
+            data, _ = panel_ssh.release("test", str(Path(__file__).resolve().parents[1]), None)
+            self.assertTrue(data)
+            with self.assertRaises(ValueError):
+                panel_ssh.release("deploy", ".", None)
+            run.return_value = subprocess.CompletedProcess([], 42, stdout=b"")
+            saved, report = panel_ssh.release("deploy", "other", data)
+            self.assertIs(run.call_args.kwargs["input"], data)
+            self.assertIsNone(saved)
+            self.assertIn("migration", report)
+
     def test_panel_control(self) -> None:
         """Reject unknown commands and distinguish a different listener on port 8765."""
         for function in (panel_ssh.request, probe.snapshot):

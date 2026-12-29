@@ -10,6 +10,7 @@ import socket
 import time
 
 UNIT = "server4.service"
+OPERATOR_REQUEST = None
 TABLES = """
 SELECT COALESCE(json_agg(schemaname || '.' || tablename ORDER BY schemaname, tablename),'[]')
 FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')
@@ -92,6 +93,16 @@ def resources() -> dict:
                 disk=disk.total, occupied=disk.used)
 
 
+def operator(command: dict) -> dict:
+    """Send one bounded request over the service's private owner-only socket."""
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(15)
+        sock.connect(".logs/operator.sock")
+        sock.sendall(json.dumps(command).encode() + bytes([10]))
+        with sock.makefile("rb") as stream:
+            return json.loads(stream.read(8_000_000))
+
+
 def snapshot(action: str) -> dict:
     """Start or stop only the fixed service, then report independent checks."""
     if action not in ("status", "start", "stop"):
@@ -123,6 +134,13 @@ def snapshot(action: str) -> dict:
         report["resources"] = resources()
     except (OSError, ValueError, StopIteration, KeyError, IndexError):
         report["resources"] = None
+    if OPERATOR_REQUEST is not None and ready:
+        try:
+            if OPERATOR_REQUEST["action"] != "accounts":
+                report["operation"] = operator(OPERATOR_REQUEST)["ok"]
+            report["accounts"] = operator({"action": "accounts"}).get("accounts")
+        except (ValueError, OSError, KeyError):
+            report["accounts"] = None
     return report
 
 

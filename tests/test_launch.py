@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -54,6 +54,27 @@ class LaunchTests(unittest.TestCase):
             self.assertTrue(ssh.call_args.kwargs["tty"])
             self.assertIn("server4/server_manager.py", ssh.call_args.args[0])
             self.assertIn("systemctl start server4.service", ssh.call_args.args[0])
+
+    def test_deploy_rollback(self) -> None:
+        """A missing migration never stops the service. A failed startup restores the code."""
+        from tools import prepare
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"fcntl": Mock(LOCK_EX=2, LOCK_NB=4)}), \
+             patch.object(prepare, "service") as service, patch.object(prepare, "schema_ready") as schema, \
+             patch.object(prepare, "healthy", side_effect=[False, True]), \
+             patch.object(prepare.subprocess, "run", return_value=Mock(returncode=0)):
+            root = Path(folder)
+            stage = root / "tmp"
+            for directory in (stage / "server4", root / "server4"):
+                directory.mkdir(parents=True)
+                (directory / "config.json").write_text(json.dumps(dict(HOST="127.0.0.1", PORT=0, user_count=1)))
+            (root / "server4/old.py").touch()
+            schema.return_value = False
+            self.assertEqual(prepare.deploy(stage), 42)
+            service.assert_not_called()
+            schema.return_value = True
+            self.assertEqual(prepare.deploy(stage), 43)
+            self.assertTrue((root / "server4/old.py").is_file())
+            service.assert_called_with("start")
 
     def test_install(self) -> None:
         """Replace code, drop obsolete modules and retain server-managed state."""

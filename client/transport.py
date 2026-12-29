@@ -55,6 +55,8 @@ async def session(url: str, user: str, password: str, register: bool,
             return reply["token"], loop.time() + delay, bool(reply.get("final"))
 
         setup = await call("set_user", credentials)
+        if setup == "banned":
+            raise ClientError("banned")
         if setup == "False":
             raise ClientError("in_use")
         token, renewal, final = rotate(setup)
