@@ -47,6 +47,35 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(len(self.window.centralWidget().findChildren(QLineEdit)), 2)
         self.worker.assert_not_called()
 
+    def test_notifications(self) -> None:
+        """A hidden chat stays unread and a visible one only acknowledges loaded rows."""
+        w = self.window
+        w.worker = self.worker.return_value
+        w.state = State("ada")
+        data = dict(links=[], invites=[], spaces=[], unread={"global": [1, 7]})
+        with patch.object(w, "notify") as notice:
+            w.receive("ready", data)
+            notice.assert_not_called()
+            w.reply(dict(op="sync", data=dict(data, unread={"global": [2, 8]})))
+            notice.assert_called_once_with("New message")
+            self.click("#   Global chat  ·  2")
+            w.state.posts = [dict(id=7, body="fixture", sent=None, author="bob")]
+            w.show_posts(False)
+            w.worker.submit.reset_mock()
+            w.hide()
+            w.mark_visible()
+            w.worker.submit.assert_not_called()
+            w.show()
+            self.app.processEvents()
+            with patch.object(w, "isActiveWindow", return_value=True):
+                w.mark_visible()
+                w.mark_visible()
+            w.worker.submit.assert_called_once_with("mark_read", {"global": True, "id": 7},
+                                                    stream="global", mid=7)
+            w.reply(dict(op="mark_read", data={}, stream="global", mid=7))
+            w.mark_visible()
+            self.assertEqual(w.worker.submit.call_count, 2)
+
     def test_sidebar(self) -> None:
         """The rail stays visible, home controls return only outside the space."""
         w = self.window

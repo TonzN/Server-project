@@ -1,6 +1,6 @@
 # SuperApp system architecture
 
-This guide follows **SuperApp 0.2.1** and **Server 4** on `dev-build`. It covers what happens between opening the Windows client, joining a conversation, sending a message and signing out.
+This guide follows **SuperApp 0.2.2** and **Server 4** on `dev-build`. It covers what happens between opening the Windows client, joining a conversation, sending a message and signing out.
 
 [Overview](#system-overview) · [Desktop](#desktop-client) · [Login](#connection-and-identity) · [Messages](#one-message-from-end-to-end) · [Data](#postgresql-model) · [Permissions](#access-rules) · [Operations](#deployment-and-recovery)
 
@@ -64,19 +64,19 @@ sequenceDiagram
     C->>S: set_user with credentials and version
     S->>D: Verify credentials and load account
     S->>S: Bind session to receiving WebSocket
-    S-->>C: Setup result
+    S-->>C: Fresh access JWT and lifetime
     C->>S: join_group_chat for global
     C->>S: social sync
-    S-->>C: Links, invitations and joined spaces
+    S-->>C: Links, invitations, joined spaces and unread counts
 ```
 
-1. The initial JWT identifies a prospective session. Receiving it alone grants no account membership. [server_utils.py](../server4/server_utils.py) signs tokens using HS256 and sets a one-hour expiry.
+1. The initial JWT identifies a prospective session. Receiving it alone grants no account membership. [server_utils.py](../server4/server_utils.py) signs tokens using HS256 with a five-minute bootstrap lifetime.
 2. The client selects exactly one first action. `veus` verifies credentials. `create_user` registers an account with an Argon2 password hash, basic privileges and normal security mode. The desktop checks the repeated password locally.
 3. Both first actions and `set_user` require `data.client_version`. The service compares three numeric components with `minimum_client_version` in [config.json](../server4/config.json). Missing, malformed or older values produce `update_required` before the action runs. A declared version is a compatibility check, not proof of client integrity.
-4. [server_manager.py](../server4/server_manager.py) supplies the actual receiving socket for `set_user`. It rejects a duplicate live login, reclaims stale state and associates the verified account with the JWT session key. The online registry maps usernames to active sockets.
+4. [server_manager.py](../server4/server_manager.py) supplies the actual receiving socket for `set_user`. It rejects a duplicate live login, reclaims stale state and associates the verified account with a fresh one-hour access JWT. Each action checks both the current token and its socket. The online registry maps usernames to active sockets.
 5. [auth_context.py](../server4/auth_context.py) supplies identity to authenticated handlers. Social requests also check the incoming socket against the session and the online registry. The requested peer, channel or space never determines the acting account.
 
-The desktop schedules application pings every eight seconds. The server checks for a stale heartbeat against a 30-second threshold. A heartbeat does not extend the JWT lifetime. On disconnect, the server removes transient rooms, token state and the socket's online entry. Delayed cleanup checks socket ownership so an old connection cannot remove a newer session. Users sign in again after a disconnect or expired session.
+The desktop schedules application pings every eight seconds. The server checks for a stale heartbeat against a 30-second threshold. The client sends `renew_token` five minutes before normal expiry. Rotation preserves the live profile and invalidates the old session key. The absolute session limit is 24 hours. On disconnect, the server removes transient rooms, token state and the socket's online entry. Delayed cleanup checks socket ownership so an old connection cannot remove a newer session. Users sign in again after a disconnect or expired session.
 
 ## Request routing
 
@@ -92,7 +92,7 @@ The dispatcher resolves `function_keys`, invokes the handler once and awaits an 
 {"data":[{"ok":true,"result":{"id":810}},"desktop-18"]}
 ```
 
-A denial looks like `{"data":[{"ok":false,"error":"forbidden"},"desktop-18"]}`. Legacy actions generally return strings, including `"1"` for successful credential verification and `"True"` for session setup. The server appends a newline to the envelope and sends it as bytes. A client must also handle `chat` and `social_event` tags while waiting for its own response.
+A denial looks like `{"data":[{"ok":false,"error":"forbidden"},"desktop-18"]}`. Legacy actions generally return strings, including `"1"` for successful credential verification while successful session setup returns an object with `token`, `expires_in` and `final`. The server appends a newline to the envelope and sends it as bytes. A client must also handle `chat` and `social_event` tags while waiting for its own response.
 
 ## One message from end to end
 
@@ -136,7 +136,7 @@ Global history checks for a username collision with `global` because the older r
 
 ## PostgreSQL model
 
-The [base schema](../tools/server4_schema.sql) creates `users` and `messages`. [Migration 001](../server4/migrations/001_social.sql) adds the social tables and records the version in `server4_migrations`.
+The [base schema](../tools/server4_schema.sql) creates `users` and `messages`. [Migration 001](../server4/migrations/001_social.sql) adds the social tables and records the version in `server4_migrations`. [Migration 002](../server4/migrations/002_unread.sql) adds encrypted read positions and aggregate history cutoffs. See [read tracking, token rotation and traffic limits](../server4/docs/session-and-unread.md).
 
 ```mermaid
 erDiagram

@@ -13,6 +13,22 @@ class State:
     posts: list = field(default_factory=list)
     more: bool = False
     generation: int = 0
+    unread: dict = field(default_factory=dict)
+
+    def stream(self) -> str:
+        """Use the server's display key for the current conversation."""
+        if self.page == "global":
+            return "global"
+        if self.page == "dm":
+            return "dm:" + self.target["user"]
+        if self.page == "channel":
+            return f"channel:{self.target['channel']}"
+        return ""
+
+    def requests(self) -> set:
+        """Track incoming invitations without treating presence changes as events."""
+        return ({("space", i["id"]) for i in self.invites} |
+                {("friend", f["name"]) for f in self.links if not f["accepted"] and not f["outgoing"]})
 
     def select(self, page: str, **target: object) -> None:
         """Invalidate late responses and clear the previous conversation."""
@@ -21,6 +37,7 @@ class State:
 
     def update(self, data: dict) -> None:
         """Drop a revoked conversation immediately, even while history is loading."""
+        self.unread = data.get('unread', {})
         self.links, self.spaces, self.invites = data["links"], data["spaces"], data["invites"]
         if self.page == "dm" and not any(
                 r["accepted"] and r["name"] == self.target["user"] for r in self.links):

@@ -55,14 +55,16 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.pool.execute(schema.read_text(encoding="utf-8"))
         for migration in sorted((schema.parents[1] / "server4/migrations").glob("*.sql")):
             await self.pool.execute(migration.read_text(encoding="utf-8"))
-        patches = [patch.object(server.utils, "runtime_settings",
+        patches = [patch.object(server.read_positions, "master", return_value=secrets.token_bytes(32)),
+                   patch.object(server, "traffic", server.Traffic()),
+                   patch.object(server.utils, "runtime_settings",
                                 return_value={"SERVER4_JWT_SECRET": secrets.token_urlsafe(48)}),
                    patch.dict(db.server_pool._pools, {"main_pool": self.pool}),
                    patch.object(requests, "config_path", self.root / "config.json"),
                    patch.dict(server.config, user_count=1),
                    patch.dict(groups._groups, {"global": groups.GroupChat("global")}, clear=True)]
         for registry in (db._user_profiles, db._online_users, groups._rooms,
-                         groups._room_invites, groups._user_room2, server.utils.blacklisted_tokens):
+                         groups._room_invites, groups._user_room2):
             patches.append(patch.dict(registry, clear=True))
         for item in patches:
             item.start()
@@ -99,7 +101,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         client = await self.connect()
         data = {"username": name, "password": "fixture-only"}
         self.assertEqual(await self.call(client, "create_user", data), "1")
-        self.assertEqual(await self.call(client, "set_user", data), "True")
+        reply = await self.call(client, "set_user", data)
+        self.assertTrue(reply["token"] != client[1])
+        client = client[0], reply["token"]
         return client
 
     async def existing_user(self, name: str) -> tuple:
@@ -113,7 +117,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         client = await self.connect()
         data = {"username": name, "password": "fixture-only"}
         self.assertEqual(await self.call(client, "veus", data), "1")
-        self.assertEqual(await self.call(client, "set_user", data), "True")
+        reply = await self.call(client, "set_user", data)
+        self.assertTrue(reply["token"] != client[1])
+        client = client[0], reply["token"]
         return client
 
     async def social(self, client: tuple, op: str, error: str = "", **values) -> dict:
@@ -209,6 +215,60 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.social(b, "leave", space=sid)
         await self.social(b, "history", "forbidden", channel=cid)
 
+    async def test_unread(self) -> None:
+        """Private cursors survive reconnect and cannot cross conversation boundaries."""
+        a, b = await self.register("ada"), await self.register("bob")
+        await self.social(a, "request", user="bob")
+        await self.social(b, "accept", user="ada")
+        await self.social(a, "create", kind="group", name="team")
+        space = (await self.social(a, "sync"))["spaces"][0]
+        cid = space["channels"][0]["id"]
+        await self.social(a, "invite", space=space["id"], user="bob")
+        await self.social(b, "join", space=space["id"])
+        first = (await self.social(a, "send", user="bob", body="one"))["id"]
+        second = (await self.social(a, "send", user="bob", body="two"))["id"]
+        group = (await self.social(a, "send", channel=cid, body="three"))["id"]
+        self.assertFalse((await self.social(a, "sync"))["unread"])
+        counts = (await self.social(b, "sync"))["unread"]
+        self.assertEqual(counts, {"dm:ada": [2, second], f"channel:{cid}": [1, group]})
+        await self.social(b, "mark_read", "forbidden", user="ada", id=group)
+        await self.social(b, "mark_read", user="ada", id=first)
+        self.assertEqual((await self.social(b, "sync"))["unread"]["dm:ada"], [1, second])
+        await self.social(b, "mark_read", user="ada", id=second)
+        await self.social(b, "mark_read", user="ada", id=first)
+        await b[0].close()
+        b = await self.sign_in("bob")
+        self.assertEqual((await self.social(b, "sync"))["unread"], {f"channel:{cid}": [1, group]})
+        await self.social(b, "mark_read", channel=cid, id=group)
+        await self.call(b, "join_group_chat", ["global"])
+        await db.db_add_message(["ada", "global", "fixture"])
+        count, mid = (await self.social(b, "sync"))["unread"]["global"]
+        self.assertEqual(count, 1)
+        await self.social(b, "mark_read", id=mid, **{"global": True})
+        self.assertFalse((await self.social(b, "sync"))["unread"])
+        rows = await self.pool.fetch("SELECT lookup,sealed FROM read_positions")
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(len(k) == 32 and len(v) == 36 for k, v in rows))
+        from cryptography.exceptions import InvalidTag
+        with self.assertRaises(InvalidTag):
+            server.read_positions.opened(rows[0][0], rows[1][1])
+
+    @patch.object(server, "ACCESS_SECONDS", 4)
+    async def test_auto_renew(self) -> None:
+        """A real desktop session still works beyond the first access token lifetime."""
+        from client.transport import session
+        commands, events = asyncio.Queue(), asyncio.Queue()
+        task = asyncio.create_task(session(self.url, "ada", "fixture-only", True, commands,
+                                           lambda kind, data: events.put_nowait((kind, data))))
+        try:
+            self.assertEqual((await asyncio.wait_for(events.get(), 5))[0], "ready")
+            await asyncio.sleep(4.2)
+            await commands.put(("sync", {}, {}))
+            self.assertEqual((await asyncio.wait_for(events.get(), 4))[0], "reply")
+        finally:
+            await commands.put(None)
+            await asyncio.wait_for(task, 5)
+
     async def test_desktop_transport(self) -> None:
         """Run the actual desktop transport against an isolated WebSocket listener."""
         from client.transport import session
@@ -272,7 +332,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_client_version(self) -> None:
         """Reject absent, outdated and malformed versions before any database changes."""
-        for version in (None, "0.2.0", "invalid"):
+        for version in (None, "0.2.0", "0.2.1", "invalid"):
             ws, token = await self.connect()
             data = dict(username="test", password="fixture-only")
             if version is not None:
@@ -285,6 +345,39 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.pool.fetchval("SELECT COUNT(*) FROM users"), 0)
         self.assertTrue(server.supported_client({"client_version": "0.10.0"}))
 
+    async def test_limits(self) -> None:
+        """Block excessive credential checks and prevent renewal beyond the absolute deadline."""
+        data = dict(username="limited", password="fixture-only")
+        for _ in range(6):
+            self.assertEqual(await self.call(await self.connect(), "veus", data), "0")
+        self.assertEqual(await self.call(await self.connect(), "veus", data), "rate_limited")
+        with patch.object(server, "SESSION_SECONDS", 2):
+            client = await self.register("timed")
+            renewed = await self.call(client, "renew_token", [])
+            self.assertTrue(renewed["final"])
+            self.assertLessEqual(renewed["expires_in"], 2)
+            await asyncio.sleep(2.1)
+            self.assertEqual(await self.call((client[0], renewed["token"]), "renew_token", []),
+                             "unauthorized")
+
+    async def test_rotation(self) -> None:
+        """Reject handshake, stale and foreign JWTs while preserving subscription."""
+        ws, bootstrap = await self.connect()
+        data = dict(username="rotation", password="fixture-only")
+        self.assertEqual(await self.call((ws, bootstrap), "renew_token", []), "unauthorized")
+        self.assertEqual(await self.call((ws, bootstrap), "create_user", data), "1")
+        reply = await self.call((ws, bootstrap), "set_user", data)
+        current = ws, reply["token"]
+        self.assertEqual(await self.call((ws, bootstrap), "ping", []), "unauthorized")
+        await self.call(current, "join_group_chat", ["global"])
+        fresh = await self.call(current, "renew_token", [])
+        self.assertFalse(server.utils.get_user_profile(current[1]))
+        self.assertEqual(await self.call(current, "ping", []), "unauthorized")
+        self.assertEqual(await self.call((ws, fresh["token"]), "ping", []), "pong")
+        self.assertEqual(server.utils.get_user_profile(fresh["token"])["subscribed_room"], "global")
+        other = await self.connect()
+        self.assertEqual(await self.call((other[0], fresh["token"]), "ping", []), "unauthorized")
+
     async def test_login(self) -> None:
         """Reject a wrong password, verify an existing account and check ping."""
         await db.db_add_user_profile(["ada", server.utils.hash_password("fixture-only"),
@@ -295,7 +388,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(db.get_user("ada"))
         data["password"] = "fixture-only"
         self.assertEqual(await self.call(client, "veus", data), "1")
-        self.assertEqual(await self.call(client, "set_user", data), "True")
+        reply = await self.call(client, "set_user", data)
+        self.assertTrue(reply["token"] != client[1])
+        client = client[0], reply["token"]
         self.assertEqual(await self.call(client, "ping", "ping"), "pong")
         await client[0].close()
         for _ in range(50):
@@ -492,7 +587,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                          "kill_server->Not high enough access level")
         await db.db_add_user_data("ada", "permission_level", "admin")
         self.assertEqual(await self.call((bob[0], ada[1]), "kill_server", []),
-                         "kill_server->Unverfied token")
+                         "unauthorized")
         self.assertEqual(await self.call(bob, "ping", []), "pong")
         with self.assertLogs("request_manager", level="WARNING"):
             self.assertEqual(await self.call(ada, "kill_server", []), "Server shutting down")

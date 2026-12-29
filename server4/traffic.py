@@ -1,0 +1,57 @@
+"""Process-local, bounded admission control for the single WebSocket server."""
+import hmac
+from ipaddress import ip_address
+import secrets
+import time
+
+
+class Traffic:
+    def __init__(self) -> None:
+        """Keep opaque identifiers only, with a fresh secret per process."""
+        self.secret = secrets.token_bytes(32)
+        self.active = {}
+        self.buckets = {}
+        self.sweep = 0.0
+
+    def key(self, value: str) -> bytes:
+        """Pseudonymize a network address or account for short-lived counters."""
+        return hmac.digest(self.secret, value.encode(), "sha256")
+
+    def source(self, ws: object) -> bytes:
+        """Trust only the overwritten header from the local reverse proxy."""
+        peer = ip_address(ws.remote_address[0])
+        if peer.is_loopback:
+            headers = ws.request.headers.get_all("X-Real-IP")
+            if len(headers) == 1:
+                try:
+                    peer = ip_address(headers[0])
+                except ValueError:
+                    pass
+        return self.key(str(getattr(peer, "ipv4_mapped", None) or peer))
+
+    def allow(self, kind: str, key: bytes, burst: int, rate: float) -> bool:
+        """Spend one token, refilling by elapsed monotonic seconds."""
+        now = time.monotonic()
+        if now >= self.sweep:
+            self.buckets = {k: v for k, v in self.buckets.items() if now - v[1] < 300}
+            self.sweep = now + 30
+        index = kind, key
+        if index not in self.buckets and len(self.buckets) >= 50000:
+            return False
+        left, last = self.buckets.get(index, (burst, now))
+        left = min(burst, left + (now - last) * rate)
+        self.buckets[index] = (max(0, left - 1) if left >= 1 else left, now)
+        return left >= 1
+
+    def enter(self, ip: bytes) -> bool:
+        """Limit connection churn independently from simultaneous sessions."""
+        if not self.allow("open", ip, 30, 1) or self.active.get(ip, 0) >= 40:
+            return False
+        self.active[ip] = self.active.get(ip, 0) + 1
+        return True
+
+    def leave(self, ip: bytes) -> None:
+        """Release a slot even after a failed handshake."""
+        self.active[ip] -= 1
+        if not self.active[ip]:
+            del self.active[ip]

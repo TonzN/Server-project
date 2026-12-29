@@ -22,6 +22,30 @@ from security_manager import get_permission_level
 
 
 class EventLogTests(unittest.TestCase):
+    def test_traffic(self) -> None:
+        """Check proxy trust, refill, connection cap and separation between shared users."""
+        limits = server.Traffic()
+        ws = Mock(remote_address=("192.0.2.1", 1234))
+        ws.request.headers.get_all.return_value = ["192.0.2.2"]
+        key = limits.source(ws)
+        self.assertEqual(key, limits.key("192.0.2.1"))
+        ws.remote_address = ("127.0.0.1", 1234)
+        self.assertEqual(limits.source(ws), limits.key("192.0.2.2"))
+        with patch("traffic.time.monotonic", return_value=100) as clock:
+            self.assertTrue(all(limits.enter(key) for _ in range(30)))
+            self.assertFalse(limits.enter(key))
+            clock.return_value = 120
+            self.assertTrue(all(limits.enter(key) for _ in range(10)))
+            self.assertFalse(limits.enter(key))
+            limits.leave(key)
+            self.assertTrue(limits.enter(key))
+            self.assertTrue(limits.allow("account", key, 1, 1))
+            self.assertFalse(limits.allow("account", key, 1, 1))
+            self.assertTrue(limits.allow("account", limits.key("bob"), 1, 1))
+            self.assertTrue(limits.allow("packets", key, 1, 1))
+            clock.return_value = 121
+            self.assertTrue(limits.allow("account", key, 1, 1))
+
     def test_client_state(self) -> None:
         """Clear revoked history and discard a late reply from the previous channel."""
         from client.state import State
@@ -96,10 +120,11 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(data=data):
                 socket = AsyncMock()
                 socket.recv.return_value = json.dumps(dict(action="set_user", tag="setup",
-                                                           data=dict(data, client_version=server.config["minimum_client_version"]),
+                                                           data=dict(data, username="ada", client_version=server.config["minimum_client_version"]),
                                                            token="token"))
-                with patch.object(server, "set_client", return_value=True) as handler:
-                    await server.client_recieve_handler(socket, asyncio.get_running_loop(), 1)
+                with patch.object(server, "set_client", return_value=True) as handler, \
+                     patch.object(server.utils, "generate_token", return_value="fresh"):
+                    await server.client_recieve_handler(socket, asyncio.get_running_loop(), 1, Mock(check=Mock(return_value="")))
                 self.assertIs(handler.await_args.args[0]["socket"], socket)
 
     async def test_failed_registration_keeps_counter(self) -> None:
@@ -120,7 +145,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                                                    data="ping", token="token"))
         session = {"name": "ada", "heartbeat": 0}
         with patch("auth_context.get_user_profile", return_value=session):
-            await server.client_recieve_handler(socket, asyncio.get_running_loop(), 1)
+            await server.client_recieve_handler(socket, asyncio.get_running_loop(), 1, Mock(check=Mock(return_value="")))
         socket.send.assert_awaited_once_with(b'{"data": ["pong", "abc"]}\n')
         self.assertGreater(session["heartbeat"], 0)
 
@@ -216,8 +241,7 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
              patch.dict(db._user_profiles, {"key": profile}), \
              patch.dict(groups._groups, {"global": group}), \
              patch.dict(groups._room_invites, {"ada": {}}), \
-             patch.dict(groups._rooms, clear=True), patch.dict(groups._user_room2, clear=True), \
-             patch.object(server.utils, "invalidate_token"):
+             patch.dict(groups._rooms, clear=True), patch.dict(groups._user_room2, clear=True):
             socket.close.side_effect = OSError
             groups.create_2user_room("ada", "bob")
             with self.assertRaises(OSError):
@@ -237,7 +261,7 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
                                                    data="fixture-message", token="fixture-token"))
         with patch.object(server, "ping", side_effect=ValueError("fixture-password")), \
              self.assertLogs("server_manager", level="DEBUG") as logs:
-            await server.client_recieve_handler(socket, None, 1)
+            await server.client_recieve_handler(socket, None, 1, Mock(check=Mock(return_value="")))
         output = "\n".join(logs.output)
         self.assertIn("error=ValueError", output)
         self.assertNotIn("fixture-", output)

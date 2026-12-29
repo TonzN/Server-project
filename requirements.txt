@@ -1,4 +1,5 @@
 argon2-cffi>=23,<26
+cryptography>=44,<50
 asyncpg>=0.29,<1
 pydantic>=2,<3
 PyJWT>=2.8,<3

@@ -37,23 +37,39 @@ async def session(url: str, user: str, password: str, register: bool,
             value, received = await asyncio.wait_for(receive(), 8)
             if received != label:
                 raise ClientError("protocol")
-            if value == "update_required":
-                raise ClientError("update_required")
+            if value in ("update_required", "rate_limited", "unauthorized"):
+                raise ClientError(value)
             return value
 
         credentials = dict(username=user, password=password, client_version=__version__)
         if await call("create_user" if register else "veus", credentials) != "1":
             raise ClientError("registration" if register else "login")
-        if await call("set_user", credentials) != "True":
+        loop = asyncio.get_running_loop()
+
+        def rotate(reply: object) -> tuple[str, float, bool]:
+            """Refresh early, or let a final short session expire."""
+            if not isinstance(reply, dict) or not reply.get("token"):
+                raise ClientError("expired")
+            ttl = reply["expires_in"]
+            delay = ttl if reply.get("final") else ttl - min(300, ttl / 2)
+            return reply["token"], loop.time() + delay, bool(reply.get("final"))
+
+        setup = await call("set_user", credentials)
+        if setup == "False":
             raise ClientError("in_use")
+        token, renewal, final = rotate(setup)
+        del setup
         del credentials, password
         if await call("join_group_chat", ["global"]) != "join_group_chat->success":
             raise ClientError("global")
         initial = result(await call("social", {"op": "sync"}))
         emit("ready", initial)
-        loop = asyncio.get_running_loop()
         heartbeat = loop.time() + 8
         while True:
+            if loop.time() >= renewal:
+                if final:
+                    raise ClientError("expired")
+                token, renewal, final = rotate(await call("renew_token", []))
             if loop.time() >= heartbeat:
                 if await call("ping", []) != "pong":
                     raise ClientError("expired")
@@ -62,7 +78,7 @@ async def session(url: str, user: str, password: str, register: bool,
             waiting = asyncio.create_task(commands.get())
             incoming = asyncio.create_task(ws.recv())
             try:
-                await asyncio.wait([waiting, incoming], timeout=max(0, heartbeat-loop.time()),
+                await asyncio.wait([waiting, incoming], timeout=max(0, min(heartbeat, renewal) - loop.time()),
                                    return_when=asyncio.FIRST_COMPLETED)
             finally:
                 for task in (waiting, incoming):

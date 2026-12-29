@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 ph = PasswordHasher()
 
-blacklisted_tokens = {}
+
 
 
 def hash_password(password):
@@ -45,21 +45,12 @@ def get_id(msg: object, token: str) -> str:
     return f"#{user['id']}" if user else "Unverfied token"
 
 
-def generate_token():
-    """Generate a JWT token for the user.
-       \nThe token contains a session key and an expiration time.
-       \nThe session key is a unique identifier for the user session.
-       \nThe expiration time is set to 1 hour from the current time.
-         payload = {
-         "session_key": str(uuid.uuid4()), # Unique session key
-            "exp": datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)  # Token expires in 1 hour} """
-    payload = {
-    "session_key": str(uuid.uuid4()),
-    "exp": datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)  # Token expires in 1 hour
-    }
-    # Encode the token
-    token = jwt.encode(payload, runtime_settings()["SERVER4_JWT_SECRET"], algorithm='HS256')
-    return token
+def generate_token(seconds: int = 3600) -> str:
+    """Issue a fresh session key with a server-controlled lifetime."""
+    payload = {"session_key": str(uuid.uuid4()),
+               "exp": datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=seconds)}
+    return jwt.encode(payload, runtime_settings()["SERVER4_JWT_SECRET"], algorithm="HS256")
+
 
 def get_random_room_id():
     """Generates a random ID for a room.
@@ -67,16 +58,11 @@ def get_random_room_id():
     id = str(random.randint(0, 99999)).zfill(5)  # Generates a random 5-digit number
     return id
 
-def invalidate_token(token):
-    blacklisted_tokens[token] = token
-
-def validate_token(token):
-    """Validate the token and check if it is blacklisted.
-       \nReturns the payload if valid, otherwise returns None."""
+def validate_token(token: str) -> dict | None:
+    """Validate signature and lifetime. The socket separately owns the current JWT."""
     try:
-        if token not in blacklisted_tokens:
-            payload = jwt.decode(token, runtime_settings()["SERVER4_JWT_SECRET"], algorithms=["HS256"])
-            return payload  # If successful, return the token payload
+        return jwt.decode(token, runtime_settings()["SERVER4_JWT_SECRET"], algorithms=["HS256"],
+                          options={"require": ["exp", "session_key"]})
     except jwt.ExpiredSignatureError:
         logger.debug("event=validate_token_rejected")
         return None

@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import dataclass
 import inspect
 import logging
 import re
@@ -14,7 +15,7 @@ import datapacket_manager as dp
 import server_utils as utils
 from data_contracts import DatabaseUser, build_session_profile, build_response, user_insert_values
 from database_manager import (add_profile, add_user, db_add_user_profile, db_get_user_profile,
-                              get_session_socket, get_user, remove_connection_profiles, remove_user, server_pool)
+                              get_session_socket, get_user, remove_connection_profiles, remove_user, remove_profile, server_pool)
 from group_manager import add_room_invite, disconnect_member
 from loads import config, runtime_settings
 from message_manager import (message_group, message_user, pull_all_chat_history,
@@ -24,6 +25,59 @@ from request_manager import (join_group_chat, join_room, kill_server, leave_grou
 from security_manager import change_persmission_level, get_permission_level, verify_user
 from server_utils import get_id, get_user_profile
 from social_manager import social
+from traffic import Traffic
+import read_positions
+
+traffic = Traffic()
+ACCESS_SECONDS = 3600
+SESSION_SECONDS = 86400
+AUTH = ("veus", "create_user", "set_user")
+
+
+@dataclass
+class Session:
+    """One connection owns exactly one currently acceptable credential."""
+    ip: bytes
+    token: str
+    verified: str = ""
+    account: bytes = b""
+    deadline: int = 0
+
+    def check(self, ws: object, action: str, token: str, data: object) -> str:
+        """Reject stale, cross-socket and out-of-order requests before dispatch."""
+        if token != self.token or not utils.validate_token(token):
+            return "unauthorized"
+        if self.account:
+            profile = get_user_profile(token)
+            if (action in AUTH or time.time() >= self.deadline or not profile
+                    or profile["socket"] is not ws):
+                return "unauthorized"
+            if not traffic.allow("account", self.account, 30, 5):
+                return "rate_limited"
+            return ""
+        name = data.get("username") if isinstance(data, dict) else None
+        if action not in AUTH or not isinstance(name, str) or not name:
+            return "unauthorized"
+        if action == "set_user":
+            return "" if self.verified == name else "unauthorized"
+        self.verified = ""
+        if (not traffic.allow("auth_ip", self.ip, 20, 1)
+                or not traffic.allow("auth_name", traffic.key(name.casefold()), 6, 0.1)):
+            return "rate_limited"
+        return ""
+
+    def renew(self) -> dict:
+        """Move the same profile atomically without disturbing room membership."""
+        seconds = min(ACCESS_SECONDS, self.deadline - int(time.time()))
+        if seconds <= 0:
+            return {"error": "expired"}
+        profile = get_user_profile(self.token)
+        fresh = utils.generate_token(seconds)
+        remove_profile(utils.validate_token(self.token)["session_key"])
+        add_profile(utils.validate_token(fresh)["session_key"], profile)
+        self.token = fresh
+        return {"token": fresh, "expires_in": seconds, "final": seconds < ACCESS_SECONDS}
+
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +137,6 @@ async def safe_client_disconnect(client_socket, loop, username, token):
     """Release in-memory state before closing the socket, even for expired tokens."""
     try:
         clear_connection(client_socket, username)
-        utils.invalidate_token(token)
     finally:
         await client_socket.close()
 
@@ -108,7 +161,7 @@ def supported_client(data: object) -> bool:
     return tuple(map(int, version.split("."))) >= minimum
 
 
-async def client_recieve_handler(websocket, loop, recieve_timout):
+async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session):
     """
     Handles messages from a client websocket connection.
     \nListens for incoming messages, processes the data, and responds based on the requested action.
@@ -130,6 +183,9 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
 
     try:
         data = await asyncio.wait_for(websocket.recv(), timeout=recieve_timout) #format: action: ... data: ...
+        if not traffic.allow("packets", guard.ip, 300, 100):
+            await websocket.close(1008, "rate_limited")
+            return "Client closed"
         packet = dp.validate_packet(data, dp.Packet)
         response = None
 
@@ -147,6 +203,17 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
                 msg = websocket
             tag = packet.tag
             token = packet.token
+            error = guard.check(websocket, function, token, msg)
+            if error:
+                denied = {"ok": False, "error": error} if function == "social" else error
+                await websocket.send(build_response(denied, tag).encode())
+                return False
+            if function == "renew_token":
+                await websocket.send(build_response(guard.renew(), tag).encode())
+                return function
+            if function == "set_user":
+                guard.verified = ""
+                token = utils.generate_token(min(ACCESS_SECONDS, SESSION_SECONDS))
         else:
             logger.info("event=packet_invalid")
             response = build_response("Invalid packet format", "error")
@@ -178,6 +245,14 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
 
         if response:
             msg = response
+            if function in ("veus", "create_user") and response == "1":
+                guard.verified = packet.data["username"]
+            if function == "set_user" and response == "True":
+                guard.account = traffic.key(packet.data["username"])
+                guard.deadline = int(time.time()) + SESSION_SECONDS
+                guard.token = token
+                response = {"token": token, "expires_in": min(ACCESS_SECONDS, SESSION_SECONDS),
+                            "final": SESSION_SECONDS <= ACCESS_SECONDS}
             response = build_response(response, tag)
             await websocket.send(response.encode())
             #for login sequence
@@ -212,32 +287,19 @@ async def send_to_user(websocket, loop, message, tag, timeout):
         logger.warning("event=send_to_user_failed error=%s", type(e).__name__)
         return "Lost client"
     
-async def login(websocket, loop):
+async def login(websocket, loop, guard: Session):
     """Manages login phase of clients attempting to login, login has 2 phases, it expects verify user to be called first
     or register, then the next call HAS to be set_user to generate a token, if these steps cant be followed login will fail and server
     disconnects client"""
-    verified = await client_recieve_handler(websocket, loop, standby_time) #verified either returns False or a list 
-    """Verified: [function, status] where "1" is success"""
-    if verified:
-        if verified == "ping":
-            return "ignore"
-        
-        if verified[0] == "veus" and verified[1] == "1" or verified[0] == "create_user" and verified[1] == "1":
-            setup = await client_recieve_handler(websocket, loop, recieve_timeout) #setup [status, token]
-            try: 
-                if setup[1] == "False":
-                    return False
-                
-                elif setup[0] == "set_user":
-                    logger.info("event=login_accepted")
-                    return True 
-            except Exception as e:
-                logger.warning("event=login_failed error=%s", type(e).__name__)
-        if verified[0] == "veus":
-            logger.info("event=login_denied")
-        elif verified != "Client closed" and verified[0] != "create_user":
-            logger.info("event=login_incomplete")
-
+    verified = await client_recieve_handler(websocket, loop, standby_time, guard)
+    if verified not in (["veus", "1"], ["create_user", "1"]):
+        logger.info("event=login_denied")
+        return False
+    setup = await client_recieve_handler(websocket, loop, recieve_timeout, guard)
+    if setup == ["set_user", "True"]:
+        logger.info("event=login_accepted")
+        return True
+    guard.verified = ""
     return False
 
 async def create_user(user_data, token): #userdata must be sent from the client as a dictionary with username and password
@@ -285,31 +347,36 @@ async def client_handler(websocket, path=None):
     """
     logger.info("event=connection_opened")
     loop = asyncio.get_running_loop()
-    token = utils.generate_token()
+    ip = traffic.source(websocket)
+    guard = Session(ip, "")
+    if sum(traffic.active.values()) >= client_capacity or not traffic.enter(ip):
+        await websocket.close(1008, "rate_limited")
+        return
     username = None
     try:
-        if await send_to_user(websocket, loop, token, "join_protocol", 5) is not True:
+        guard.token = utils.generate_token(300)
+        if await send_to_user(websocket, loop, guard.token, "join_protocol", 5) is not True:
             return
         attempts = 3
         while attempts >= 0:
-            success = await login(websocket, loop)
-            if success == "ignore":
-                continue
+            success = await login(websocket, loop, guard)
+            if websocket.close_code is not None or not utils.validate_token(guard.token):
+                return
             if success:
                 break
             attempts -= 1
         else:
             return
 
-        profile = get_user_profile(token)
+        profile = get_user_profile(guard.token)
         if not profile or profile["socket"] is not websocket:
             return
         username = profile["name"]
         add_user(username, websocket)
         sleep_interval = 0.1
-        while True:
+        while time.time() < guard.deadline and utils.validate_token(guard.token):
             start_time = time.time()
-            action = await client_recieve_handler(websocket, loop, recieve_timeout)
+            action = await client_recieve_handler(websocket, loop, recieve_timeout, guard)
             if action == "Client closed" or time.time() - profile["heartbeat"] >= timeout:
                 break
             elapsed_time = time.time() - start_time
@@ -317,12 +384,13 @@ async def client_handler(websocket, path=None):
             await asyncio.sleep(sleep_interval)
     finally:
         logger.info("event=connection_closed")
-        await safe_client_disconnect(websocket, loop, username, token)
+        traffic.leave(ip)
+        await safe_client_disconnect(websocket, loop, username, guard.token)
 
 
 async def run_server() -> None:
     """Close the listener and finish connection handlers before releasing the pool."""
-    async with websockets.serve(client_handler, HOST, PORT, ping_interval=None) as server:
+    async with websockets.serve(client_handler, HOST, PORT, ping_interval=None, max_size=65536, max_queue=16) as server:
         logger.info("event=server_ready WebSocket Server running on ws://%s:%s", HOST, PORT)
         await server.wait_closed()
 
@@ -357,6 +425,7 @@ if __name__ == "__main__":
     logging.getLogger().addHandler(event_log(Path(".logs")))
     try:
         runtime_settings()
+        read_positions.master()
         asyncio.run(main())
     except (OSError, RuntimeError, ValueError, KeyError) as error:
         raise SystemExit(f"Startup failed ({type(error).__name__}). Check runtime settings and listener.") from None

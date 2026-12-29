@@ -5,10 +5,11 @@
 - [x] Deploy migration 001 and test two new PyQt clients over external WSS.
 - [x] Add persistent friend requests, friendships, group and server invites,
       text channels, membership roles, direct messages and paged history.
-- [ ] Prioritize ownership transfer, moderation, blocking, notification settings,
-      unread markers, reconnect and renewal of expired sessions.
+- [x] Add unread counts, private notifications, JWT rotation and per-user/IP traffic limits.
+- [ ] Review existing message and profile storage, proxy logs, backups and key recovery separately.
+- [ ] Prioritize ownership transfer, moderation, blocking and reconnect.
 - [ ] Decide how the new friend inbox should interoperate with legacy DMs.
-- [x] Add signed, consent-based Windows updates and enforce client version 0.2.1.
+- [x] Add signed, consent-based Windows updates and enforce client version 0.2.2.
 - [x] Keep server and private group sidebars separate from the S4 home menu.
 - [ ] Validate a live upgrade between two published updater-enabled versions.
 - [ ] Plan Authenticode signing, signing-key recovery and rotation.

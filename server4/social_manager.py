@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 import asyncpg
+import read_positions
 
 from data_contracts import build_response
 from database_manager import get_user, server_pool
@@ -40,7 +41,7 @@ def number(data: dict, key: str, limit: int = 2147483647) -> int:
 async def snapshot(db: asyncpg.Connection, uid: str) -> dict:
     """Load only the caller's relationships, invitations and joined spaces."""
     links = await db.fetch("""
-        SELECT u.username AS name, f.accepted, f.sender=$1 AS outgoing
+        SELECT u.id AS peer, u.username AS name, f.accepted, f.sender=$1 AS outgoing
         FROM friendships f JOIN users u ON u.id=CASE WHEN f.sender=$1 THEN f.recipient ELSE f.sender END
         WHERE $1 IN (f.sender,f.recipient) ORDER BY u.username""", uid)
     invites = await db.fetch("""
@@ -64,7 +65,11 @@ async def snapshot(db: asyncpg.Connection, uid: str) -> dict:
         space = by_id[row["space"]]
         if space["role"] != "member":
             space["pending"].append(row["username"])
-    return dict(links=[dict(r, online=r["accepted"] and get_user(r["name"]) is not None)
+    peers = {r["peer"]: r["name"] for r in links if r["accepted"]}
+    channels = [c["id"] for space in by_id.values() for c in space["channels"]]
+    counts = await read_positions.unread(db, uid, peers, channels)
+    return dict(unread=counts, links=[dict(name=r["name"], accepted=r["accepted"], outgoing=r["outgoing"],
+                                          online=r["accepted"] and get_user(r["name"]) is not None)
                        for r in links], invites=[dict(r) for r in invites], spaces=list(by_id.values()))
 
 
@@ -167,6 +172,13 @@ async def chat(db: asyncpg.Connection, uid: str, op: str, data: dict) -> tuple[d
         peer = await target(db, data, uid)
         require(await db.fetchval("""SELECT true FROM friendships WHERE accepted AND
             ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) FOR SHARE""", uid, peer))
+    if op == "mark_read":
+        mid = number(data, "id", 2**63-1)
+        require(await db.fetchval("""SELECT true FROM posts WHERE id=$1 AND
+            (channel=$2 OR (author=$3 AND peer=$4) OR (author=$4 AND peer=$3))""",
+                                  mid, cid, uid, peer))
+        await read_positions.advance(db, uid, f"channel:{cid}" if cid else "dm:" + peer, mid)
+        return {}, set()
     if op == "send":
         mid = await db.fetchval("""
             INSERT INTO posts(channel,peer,author,body) VALUES($1,$2,$3,$4) RETURNING id""",
@@ -189,6 +201,12 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
     op = field(data, "op")
     if op == "sync":
         return await snapshot(db, uid), set()
+    if op == "mark_read" and data.get("global") is True:
+        mid = number(data, "id", 2147483647)
+        require(await db.fetchval("""SELECT true FROM messages WHERE message_id=$1
+            AND receiver='global' AND NOT EXISTS(SELECT 1 FROM users WHERE username='global')""", mid))
+        await read_positions.advance(db, uid, "global", mid)
+        return {}, set()
     if op == "global_history":
         before = number(data, "before", 2**63-1) if "before" in data else 2**63-1
         rows = await db.fetch("""
@@ -202,7 +220,7 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
         other = await target(db, data, uid)
         await friendship(db, op, uid, other)
         return {}, {other}
-    if op in ("history", "send"):
+    if op in ("history", "send", "mark_read"):
         return await chat(db, uid, op, data)
     return {}, await manage(db, uid, op, data)
 
@@ -224,7 +242,7 @@ async def social(data: Any, token: str | None) -> dict:
         return {"ok": False, "error": "unauthorized"}
     try:
         require(isinstance(data, dict), "invalid_data")
-        if data.get("op") == "global_history":
+        if data.get("op") == "global_history" or data.get("global") is True:
             require(profile.get("subscribed_room") == "global")
         uid = profile["id"]
         async with server_pool.get_pool("main_pool").acquire() as db:

@@ -7,7 +7,7 @@ import sys
 from PyQt6.QtCore import QSettings, Qt, QThread, QTimer
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QInputDialog, QLineEdit, QMainWindow,
-                             QMessageBox, QWidget)
+                             QMessageBox, QPushButton, QSystemTrayIcon, QWidget)
 
 from client import __version__, updates
 from client.state import State
@@ -16,6 +16,7 @@ from client.widgets import STYLE, button, card, label, panel, scroll
 from client.worker import Worker
 
 ERRORS = {
+    "rate_limited": "Too many requests. Wait a moment and try again.",
     "update_required": "This version is no longer supported. Restart SuperApp to check for updates.",
     "login": "Incorrect username or password.",
     "registration": "Could not create your account. Try a different username.",
@@ -67,6 +68,9 @@ class Window(QMainWindow):
         self.settings = QSettings("SuperApp", "Server4")
         self.setWindowTitle(f"SuperApp {__version__}")
         self.setWindowIcon(QIcon(str(Path(__file__).with_name("superapp.svg"))))
+        self.tray = QSystemTrayIcon(self.windowIcon(), self)
+        self.read_timer = QTimer(self, interval=450)
+        self.read_timer.timeout.connect(self.mark_visible)
         self.resize(1160, 760)
         self.setMinimumSize(900, 590)
         self.setStyleSheet(STYLE)
@@ -134,6 +138,11 @@ class Window(QMainWindow):
 
     def login_view(self, register: bool | None = None, error: str = "", user: str = "") -> None:
         """Show the entry menu or one dedicated form, with no cross-mode submission."""
+        self.read_timer.stop()
+        self.pending_read = None
+        self.last_read = {}
+        self.tray.hide()
+        self.statusBar().clearMessage()
         self.poll.stop()
         self.refresh.stop()
         self.registering = register
@@ -274,11 +283,14 @@ class Window(QMainWindow):
             self.registering = None
             self.state.update(info)
             self.poll.start()
+            self.read_timer.start()
             self.render()
         elif event in ("social_event", "chat"):
-            if event == "social_event" or self.state.page == "global":
+            if not self.refresh.isActive():
                 self.refresh.start()
         elif event == "denied":
+            if info["op"] == "mark_read":
+                self.pending_read = None
             self.notice(ERRORS.get(info["code"], "Could not complete that action."))
             if info["op"] in ("send", "global_send"):
                 if info["generation"] == self.state.generation:
@@ -293,11 +305,24 @@ class Window(QMainWindow):
         op, data = info["op"], info["data"]
         if op == "sync":
             old = (self.state.links, self.state.spaces, self.state.invites)
+            previous, requests = self.state.unread, self.state.requests()
             self.state.update(data)
+            visible = self.state.stream() if self.at_end() else ""
+            incoming = any(key != visible and last > previous.get(key, [0, 0])[1]
+                           for key, (_, last) in self.state.unread.items())
+            if self.state.requests() - requests:
+                self.notify("New friend request or invitation")
+            elif incoming:
+                self.notify("New message")
+            self.update_badges()
             if old != (self.state.links, self.state.spaces, self.state.invites):
                 self.render()
             elif self.state.page in ("channel", "global", "dm"):
                 self.load()
+        elif op == "mark_read":
+            self.last_read[info["stream"]] = info["mid"]
+            self.pending_read = None
+            self.sync()
         elif op in ("history", "global_history"):
             if self.state.history(info["generation"], data, info["older"]):
                 self.show_posts(info["older"])
@@ -309,6 +334,46 @@ class Window(QMainWindow):
                 self.load()
         else:
             self.sync()
+
+    def notify(self, text: str) -> None:
+        """Show generic notices without names or message text."""
+        self.statusBar().showMessage(text, 5000)
+        if (not self.isActiveWindow() and self.settings.value("notifications", False, type=bool)
+                and QSystemTrayIcon.isSystemTrayAvailable() and QSystemTrayIcon.supportsMessages()):
+            self.tray.show()
+            self.tray.showMessage("SuperApp", text, QSystemTrayIcon.MessageIcon.Information, 5000)
+
+    def at_end(self) -> bool:
+        """Only acknowledge messages in an active, visible conversation."""
+        if not (self.state and self.state.stream() and self.isActiveWindow()
+                and self.isVisible() and not self.isMinimized() and self.timeline.isVisible()):
+            return False
+        bar = self.timeline.verticalScrollBar()
+        return bar.value() == bar.maximum()
+
+    def mark_visible(self) -> None:
+        """Never advance past a message that has arrived since the last history page."""
+        if not self.at_end() or not self.state.posts:
+            return
+        s = self.state
+        key, mid = s.stream(), s.posts[-1]["id"]
+        if key not in s.unread or self.pending_read or self.last_read.get(key, 0) >= mid:
+            return
+        self.pending_read = key, mid
+        payload = s.target or {"global": True}
+        self.worker.submit("mark_read", dict(payload, id=mid), stream=key, mid=mid)
+
+    def badge(self, widget: QWidget, keys: list, small: bool = False) -> QWidget:
+        """Track navigation labels independently of the message timeline."""
+        self.badges.append((widget, widget.text(), keys, small))
+        return widget
+
+    def update_badges(self) -> None:
+        """Update counts in place so a background message cannot steal focus."""
+        for widget, title, keys, small in self.badges:
+            count = sum(self.state.unread.get(k, [0])[0] for k in keys)
+            suffix = (" •" if small else f"  ·  {count}") if count else ""
+            widget.setText(title + suffix)
 
     def navigate(self, page: str, **values: object) -> None:
         """Select a list, a friend or a channel."""
@@ -343,7 +408,10 @@ class Window(QMainWindow):
         home = button("S4", partial(self.navigate, "friends"), "active" if not space else "tile")
         home.setFixedSize(48, 48)
         home.setToolTip("Home")
-        icons.addWidget(home)
+        self.badges = []
+        self.group_keys = [f"channel:{c['id']}" for g in s.spaces if g["kind"] == "group" for c in g["channels"]]
+        home_keys = ["global"] + self.group_keys + ["dm:" + f["name"] for f in s.links]
+        icons.addWidget(self.badge(home, home_keys, True))
         for item in s.spaces:
             if item["kind"] == "server":
                 tile = button(item["name"][:2].upper(),
@@ -351,7 +419,7 @@ class Window(QMainWindow):
                               "active" if item == space else "tile")
                 tile.setToolTip("Server · " + item["name"].replace("<", "‹"))
                 tile.setFixedSize(48, 48)
-                icons.addWidget(tile)
+                icons.addWidget(self.badge(tile, [f"channel:{c['id']}" for c in item["channels"]], True))
         plus = button("+", partial(self.ask, "create", "name", "New server", kind="server"), "tile")
         plus.setFixedSize(48, 48)
         plus.setToolTip("Create server")
@@ -369,13 +437,15 @@ class Window(QMainWindow):
         if space and space["kind"] == "server":
             items.addWidget(label("TEXT CHANNELS", "section"))
             for channel in space["channels"]:
-                items.addWidget(button("#   " + channel["name"], partial(self.navigate, "channel", channel=channel["id"]),
-                                       "selected" if s.target.get("channel") == channel["id"] else "nav"))
+                items.addWidget(self.badge(button("#   " + channel["name"], partial(self.navigate, "channel", channel=channel["id"]),
+                                       "selected" if s.target.get("channel") == channel["id"] else "nav"),
+                                           [f"channel:{channel['id']}"]))
             if space["role"] != "member":
                 items.addWidget(button("+  Channel", partial(self.ask, "channel", "name", "New channel", space=space["id"])))
         elif space:
-            items.addWidget(button("Chat", partial(self.navigate, "channel", channel=space["channels"][0]["id"]),
-                                   "selected" if s.page == "channel" else "nav"))
+            items.addWidget(self.badge(button("Chat", partial(self.navigate, "channel", channel=space["channels"][0]["id"]),
+                                   "selected" if s.page == "channel" else "nav"),
+                                       [f"channel:{space['channels'][0]['id']}"]))
             items.addSpacing(10)
             items.addWidget(label(f"MEMBERS  ·  {len(space['members'])}", "section"))
             for member in space["members"]:
@@ -384,14 +454,16 @@ class Window(QMainWindow):
             count = len(s.invites) + sum(not f["accepted"] and not f["outgoing"] for f in s.links)
             for key, title in [("friends", "Friends"), ("requests", f"Requests   ·   {count}"),
                                ("global", "#   Global chat"), ("groups", "Group chats")]:
-                side.addWidget(button(title, partial(self.navigate, key), "selected" if s.page == key else "nav"))
+                keys = self.group_keys if key == "groups" else [key]
+                side.addWidget(self.badge(button(title, partial(self.navigate, key),
+                                                 "selected" if s.page == key else "nav"), keys))
             side.addSpacing(10)
             items.addWidget(label("DIRECT MESSAGES", "section"))
             for link in s.links:
                 if link["accepted"]:
-                    items.addWidget(button(("●   " if link["online"] else "○   ") + link["name"],
+                    items.addWidget(self.badge(button(("●   " if link["online"] else "○   ") + link["name"],
                                            partial(self.navigate, "dm", user=link["name"]),
-                                           "selected" if s.target.get("user") == link["name"] else "nav"))
+                                           "selected" if s.target.get("user") == link["name"] else "nav"), ["dm:" + link["name"]]))
         items.addStretch()
         side.addWidget(scroll(listing), 1)
         side.addWidget(label("●   " + s.user, "online"))
@@ -406,6 +478,7 @@ class Window(QMainWindow):
             self.chat(space)
         else:
             self.lists()
+        self.update_badges()
 
     def heading(self, text: str, actions: list) -> None:
         """Place commands beside the active title."""
@@ -453,8 +526,10 @@ class Window(QMainWindow):
                 if item["kind"] == "group":
                     count = len(item["members"])
                     members = "1 member" if count == 1 else f"{count} members"
-                    rows.addWidget(card(item["name"], f"{members}  ·  {ROLES[item['role']]}",
-                                        [("Open", partial(self.navigate, "channel", channel=item["channels"][0]["id"]))]))
+                    group_card = card(item["name"], f"{members}  ·  {ROLES[item['role']]}",
+                                        [("Open", partial(self.navigate, "channel", channel=item["channels"][0]["id"]))])
+                    self.badge(group_card.findChild(QPushButton), [f"channel:{item['channels'][0]['id']}"])
+                    rows.addWidget(group_card)
             empty = "Create a group chat or accept an invitation in Requests."
         elif s.page == "members":
             current = next((x for x in s.spaces if x["id"] == s.target["space"]), None)
@@ -481,7 +556,8 @@ class Window(QMainWindow):
         else:
             self.heading("Settings", [])
             rows.addWidget(card(s.user, "Server 4  ·  " + self.url, [("Log out", self.worker.submit, "danger")]))
-            for key, text in [("compact", "Compact messages"), ("time", "Show timestamps")]:
+            for key, text in [("compact", "Compact messages"), ("time", "Show timestamps"),
+                              ("notifications", "Desktop notifications while SuperApp is in the background")]:
                 box = QCheckBox(text)
                 box.setChecked(self.settings.value(key, key == "time", type=bool))
                 box.toggled.connect(partial(self.settings.setValue, key))
@@ -544,7 +620,8 @@ class Window(QMainWindow):
         """Display plain text and retain the scroll anchor when prepending."""
         area = self.timeline
         bar = area.verticalScrollBar()
-        offset = bar.maximum() - bar.value()
+        position = bar.value()
+        offset = bar.maximum() - position
         widget, rows = panel()
         rows.setSpacing(3 if self.settings.value("compact", False, type=bool) else 12)
         self.older.setVisible(self.state.more)
@@ -563,7 +640,7 @@ class Window(QMainWindow):
             rows.addWidget(line)
         rows.addStretch()
         area.setWidget(widget)
-        bar.setValue(bar.maximum() - (offset if older else 0))
+        bar.setValue(bar.maximum() - offset if older else (position if offset else bar.maximum()))
 
 
 def main() -> None:
