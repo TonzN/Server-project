@@ -8,7 +8,10 @@
 - [ ] Prioritize ownership transfer, moderation, blocking, notification settings,
       unread markers, reconnect and renewal of expired sessions.
 - [ ] Decide how the new friend inbox should interoperate with legacy DMs.
-- [ ] Test the packaged client end to end and plan signed distribution.
+- [x] Add signed, consent-based Windows updates and enforce client version 0.2.1.
+- [x] Keep server and private group sidebars separate from the S4 home menu.
+- [ ] Validate a live upgrade between two published updater-enabled versions.
+- [ ] Plan Authenticode signing, signing-key recovery and rotation.
 
 - [x] Resolve get_id, add group history and verify async routing for all actions.
 - [x] Consolidate chat, account, room and response contracts and remove unused dependencies.

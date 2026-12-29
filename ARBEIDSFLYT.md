@@ -14,7 +14,7 @@ endringer, sjekk `git diff` før du fortsetter.
 
 | Jeg vil | Kjør i PowerShell | Hva skjer på Ubuntu? |
 | --- | --- | --- |
-| Åpne den nye klienten | `.\dist\SuperApp-0.2.0.exe` eller `.\.venv\Scripts\python.exe -m client` | Kobler til ved innlogging. Se [klientguiden](client/README.md). |
+| Åpne den nye klienten | `.\dist\SuperApp-0.2.1.exe` eller `.\.venv\Scripts\python.exe -m client` | Kobler til ved innlogging. Se [klientguiden](client/README.md). |
 | Teste en liten endring raskt | `.\.venv\Scripts\python.exe tests/server4_report.py` | Ingenting. Testene som krever Ubuntu hoppes over. |
 | Teste alt, inkludert database og innlogging | `python run_server.py --test` | Tester en midlertidig kopi. Den installerte serveren kan kjøre samtidig. |
 | Sjekke SSH og installerte Python-moduler | `python run_server.py --check` | Leser installert kode. Sjekker verken nye lokale endringer, database eller om serveren kjører. |
@@ -87,10 +87,9 @@ utvikling. Se [driftsguiden](server4/docs/drift.md) for tilgang og feilsøking.
 3. La vinduet stå åpent. Bruk klienten din for å prøve funksjonen.
 4. Når du endrer koden igjen, lagre, stopp med Ctrl+C og start på nytt. Det er ingen løpende synkronisering.
 
-Bruk [SuperApp 0.2.0](client/README.md) for venner, gruppechatter og servere.
-Den tidligere PyQt-klienten i `super server app/Server-project` bruker allerede
-`wss://vps-5510.onecom-cloud.one/ws`. Kjør `python main.py` fra klientmappen.
-Du trenger ingen tunnel. Se [testen av klienten](server4/docs/drift.md).
+Bruk [SuperApp 0.2.1 eller nyere](client/README.md) mot
+`wss://vps-5510.onecom-cloud.one/ws`. Du trenger ingen tunnel.
+0.2.0 kan koble til, men serveren avviser innlogging og registrering.
 
 ### Følg serverloggen
 

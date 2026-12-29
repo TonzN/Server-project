@@ -1,10 +1,13 @@
 # Compatibility notes and inherited issues
 
-## Explicitly frozen for legacy clients
+## Compatibility boundary
+
+Minimum desktop version 0.2.1. See [authentication](authentication.md) for
+the required version field and the new rejection before login.
 
 The additional [social action](phase4.md) uses structured JSON inside the
 existing envelope. Only clients using it receive social refresh events.
-No changes to:
+Other compatibility guarantees cover:
 - `config.json` action keys;
 - request JSON fields or response envelope, including newline framing;
 - JWT handshake order or client-facing action names;

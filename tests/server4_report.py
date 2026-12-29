@@ -19,6 +19,7 @@ SECTIONS = {
         "social_identity": "Økt, inndata og varig gruppemedlemskap",
     },
     "Konto og innlogging": {
+        "client_version": "Utdaterte klienter stoppes før registrering og innlogging",
         "profile_crud": "Opprett, les, endre og slett en bruker i PostgreSQL",
         "registration": "Registrering lagrer riktig sikkerhetsmodus",
         "failed_registration_keeps_counter": "Avvist registrering beholder brukertelleren",

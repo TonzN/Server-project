@@ -25,11 +25,13 @@ class State:
         if self.page == "dm" and not any(
                 r["accepted"] and r["name"] == self.target["user"] for r in self.links):
             self.select("friends")
-        if self.page == "channel" and not self.space():
-            self.select("groups")
+        if self.page in ("channel", "members") and not self.space():
+            self.select("friends")
 
     def space(self) -> dict | None:
-        """Find the currently authorized parent space by channel ID."""
+        """Keep the same sidebar while viewing a conversation's members."""
+        if self.page == "members":
+            return next((s for s in self.spaces if s["id"] == self.target["space"]), None)
         return next((s for s in self.spaces if any(
             c["id"] == self.target.get("channel") for c in s["channels"])), None)
 

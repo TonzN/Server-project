@@ -7,8 +7,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLineEdit, QPushButton
+from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
 
+from client.state import State
 from client.window import Window
 
 
@@ -45,6 +46,39 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.window.password.text(), "")
         self.assertEqual(len(self.window.centralWidget().findChildren(QLineEdit)), 2)
         self.worker.assert_not_called()
+
+    def test_sidebar(self) -> None:
+        """The rail stays visible, home controls return only outside the space."""
+        w = self.window
+        w.worker = self.worker.return_value
+        w.state = State("ada", spaces=[
+            dict(id=i, name=name, kind=kind, role="owner", members=[dict(name="ada", role="owner")],
+                 pending=[], channels=[dict(id=i, name="general")])
+            for i, name, kind in [(1, "Wizard Tower", "server"), (2, "Study", "group")]
+        ])
+
+        def texts() -> set[str]:
+            """Collect labels and actions from the current page only."""
+            return {widget.text() for cls in (QLabel, QPushButton)
+                    for widget in w.centralWidget().findChildren(cls)}
+
+        w.render()
+        self.assertNotIn("Servers", texts())
+        home = {"Friends", "Group chats", "DIRECT MESSAGES", "Settings", "#   Global chat"}
+        for group in (False, True):
+            if group:
+                self.click("Group chats")
+                self.click("Open")
+            else:
+                self.click("WI")
+            self.assertTrue({"S4", "WI", "+"} <= texts())
+            self.assertFalse(home & texts())
+            self.assertEqual("TEXT CHANNELS" in texts(), not group)
+            self.assertEqual("Chat" in texts(), group)
+            self.click("Members  ·  1")
+            self.assertFalse(home & texts())
+            self.click("S4")
+            self.assertTrue(home <= texts())
 
     def test_register(self) -> None:
         """Registration requires a match and cannot invoke the login action."""

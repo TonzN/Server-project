@@ -72,8 +72,8 @@ Bruk tre separate testkontoer i en isolert database.
    og meldinger skal fortsatt finnes. Lukkede forbindelser skal være borte.
 6. Fjern Bo mens chatten er åpen. Kontroller at sending, lesing og varsler
    stopper. En forsinket klientrespons skal ikke vise historikk i feil kanal.
-7. Kjør eksisterende klient mot samme server. Kontroller registrering,
-   innlogging, global chat og frakobling uten nye, ukjente meldinger.
+7. Sjekk at 0.2.0 avvises før registrering og innlogging. Prøv deretter
+   innlogging, global chat og frakobling med 0.2.1 eller nyere.
 8. Test den nye klienten med tomme lister, flere ventende forespørsler,
    nettverksbrudd, lange meldinger og en avvist handling.
 

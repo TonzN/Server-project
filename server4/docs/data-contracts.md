@@ -1,5 +1,8 @@
 # Server 4 data contracts
 
+For registration and login, include [data.client_version](authentication.md)
+in each credential payload. Minimum supported client version is 0.2.1.
+
 See [social actions and structured replies](phase4.md) for the new desktop client.
 
 All examples are descriptive of the **Server 3-compatible implementation**.

@@ -2,7 +2,15 @@
 
 Server 4 uses `auth_context.authenticated` for actions that operate on
 **already logged-in** sessions. The WebSocket client still calls handlers
-with exactly `(data, token)`; no request or response fields change.
+with exactly `(data, token)`.
+
+Since 0.2.1, `veus`, `create_user` and `set_user` require a string
+`data.client_version` such as `"0.2.1"`. A missing, malformed or older
+version returns `update_required` with the original tag before account access.
+The server compares three numeric components against `minimum_client_version`
+in config.json. The transport field `v` remains 1. This is a compatibility
+check. A custom client can declare another version, so authentication and
+authorization must still be enforced independently.
 
 ```python
 from auth_context import authenticated, UserContext

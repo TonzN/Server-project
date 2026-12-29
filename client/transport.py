@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import websockets
 
+from client import __version__
 from client.contracts import ClientError, packet, result, unpack
 
 ENDPOINT = "wss://vps-5510.onecom-cloud.one/ws"
@@ -36,9 +37,11 @@ async def session(url: str, user: str, password: str, register: bool,
             value, received = await asyncio.wait_for(receive(), 8)
             if received != label:
                 raise ClientError("protocol")
+            if value == "update_required":
+                raise ClientError("update_required")
             return value
 
-        credentials = dict(username=user, password=password)
+        credentials = dict(username=user, password=password, client_version=__version__)
         if await call("create_user" if register else "veus", credentials) != "1":
             raise ClientError("registration" if register else "login")
         if await call("set_user", credentials) != "True":

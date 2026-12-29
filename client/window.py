@@ -2,19 +2,21 @@
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+import sys
 
-from PyQt6.QtCore import QSettings, Qt, QTimer
+from PyQt6.QtCore import QSettings, Qt, QThread, QTimer
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QInputDialog, QLineEdit, QMainWindow,
                              QMessageBox, QWidget)
 
-from client import __version__
+from client import __version__, updates
 from client.state import State
 from client.transport import ENDPOINT
 from client.widgets import STYLE, button, card, label, panel, scroll
 from client.worker import Worker
 
 ERRORS = {
+    "update_required": "This version is no longer supported. Restart SuperApp to check for updates.",
     "login": "Incorrect username or password.",
     "registration": "Could not create your account. Try a different username.",
     "in_use": "Could not log in. Check whether you’re already logged in on another device.",
@@ -35,12 +37,33 @@ ERRORS = {
 ROLES = {"member": "Member", "admin": "Administrator", "owner": "Owner"}
 
 
+class UpdateTask(QThread):
+    """Only fetch a binary when passed the manifest approved in the window."""
+
+    def __init__(self, approved: bytes | None) -> None:
+        super().__init__()
+        self.approved = approved
+        self.offer = None
+        self.failed = False
+
+    def run(self) -> None:
+        """Keep network and verification work off the UI thread."""
+        try:
+            if self.approved is None:
+                self.offer = updates.check()
+            else:
+                updates.install(self.approved)
+        except Exception:
+            self.failed = True
+
+
 class Window(QMainWindow):
     def __init__(self, url: str = ENDPOINT) -> None:
         """Configure a single desktop session."""
         super().__init__()
         self.url = url
         self.worker = None
+        self.updater = None
         self.settings = QSettings("SuperApp", "Server4")
         self.setWindowTitle(f"SuperApp {__version__}")
         self.setWindowIcon(QIcon(str(Path(__file__).with_name("superapp.svg"))))
@@ -52,6 +75,62 @@ class Window(QMainWindow):
         self.refresh = QTimer(self, singleShot=True, interval=180)
         self.refresh.timeout.connect(self.sync)
         self.login_view()
+
+    def update_page(self, text: str) -> object:
+        """Keep update decisions separate from login and registration."""
+        root, layout = panel("canvas", padding=36)
+        self.setCentralWidget(root)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        form, stack = panel("card", padding=32)
+        form.setFixedWidth(440)
+        layout.addWidget(form)
+        stack.setSpacing(14)
+        stack.addWidget(label(f"SuperApp   /   {__version__}", "section"))
+        stack.addWidget(label(text, "title"))
+        return stack
+
+    def check_updates(self, approved: bytes | None = None) -> None:
+        """Check metadata automatically, or install an explicitly accepted offer."""
+        if self.updater:
+            return
+        self.update_page("Checking for updates…" if approved is None else "Downloading and verifying…")
+        self.updater = UpdateTask(approved)
+        self.updater.finished.connect(self.update_done)
+        self.updater.start()
+
+    def update_done(self) -> None:
+        """Start the accepted build or continue using the current version."""
+        task = self.updater
+        self.updater = None
+        task.deleteLater()
+        if getattr(self, "quitting", False):
+            self.close()
+        elif task.approved is not None:
+            if not task.failed and updates.launch_installed():
+                self.close()
+                return
+            stack = self.update_page("Update failed")
+            stack.addWidget(label("SuperApp could not download, verify or open the update."))
+            stack.addWidget(button("Try again", self.check_updates, "primary"))
+            stack.addWidget(button("Close", self.close))
+        elif task.offer:
+            self.offer_update(task.offer)
+        else:
+            self.login_view()
+            if task.failed:
+                self.statusBar().showMessage("Could not check for updates. Restart to try again.", 10000)
+
+    def offer_update(self, raw: bytes) -> None:
+        """Only the Update button authorizes the download."""
+        release = updates.verify(raw)
+        required = updates.version(__version__) < updates.version(release.minimum)
+        stack = self.update_page(f"SuperApp {release.version} is available")
+        stack.addWidget(label("This update is required to log in." if required else
+                              "You can keep using this version and update later."))
+        stack.addWidget(label(f"Download {release.size / 1_000_000:.1f} MB from GitHub and restart "
+                              "SuperApp? This includes test releases.", "muted"))
+        stack.addWidget(button("Update and restart", partial(self.check_updates, raw), "primary"))
+        stack.addWidget(button("Exit" if required else "Not now", self.close if required else self.login_view))
 
     def login_view(self, register: bool | None = None, error: str = "", user: str = "") -> None:
         """Show the entry menu or one dedicated form, with no cross-mode submission."""
@@ -158,7 +237,11 @@ class Window(QMainWindow):
 
     def closeEvent(self, event: object) -> None:
         """Wait asynchronously for socket closure before destroying the thread."""
-        if self.worker:
+        if self.updater:
+            event.ignore()
+            self.quitting = True
+            self.hide()
+        elif self.worker:
             event.ignore()
             self.quitting = True
             self.poll.stop()
@@ -280,23 +363,29 @@ class Window(QMainWindow):
         sidebar, side = panel("side", padding=14)
         sidebar.setFixedWidth(222)
         layout.addWidget(sidebar)
-        side.addWidget(label("SuperApp", "brand"))
+        side.addWidget(label(space["name"] if space else "SuperApp", "brand"))
         side.addSpacing(12)
-        count = len(s.invites) + sum(not f["accepted"] and not f["outgoing"] for f in s.links)
-        for key, title in [("friends", "Friends"), ("requests", f"Requests   ·   {count}"),
-                           ("global", "#   Global chat"), ("groups", "Group chats"), ("servers", "Servers")]:
-            side.addWidget(button(title, partial(self.navigate, key), "selected" if s.page == key else "nav"))
-        side.addSpacing(10)
         listing, items = panel()
-        if space:
-            items.addWidget(label(space["name"], "brand"))
+        if space and space["kind"] == "server":
             items.addWidget(label("TEXT CHANNELS", "section"))
             for channel in space["channels"]:
                 items.addWidget(button("#   " + channel["name"], partial(self.navigate, "channel", channel=channel["id"]),
-                                       "selected" if s.target["channel"] == channel["id"] else "nav"))
-            if space["kind"] == "server" and space["role"] != "member":
+                                       "selected" if s.target.get("channel") == channel["id"] else "nav"))
+            if space["role"] != "member":
                 items.addWidget(button("+  Channel", partial(self.ask, "channel", "name", "New channel", space=space["id"])))
+        elif space:
+            items.addWidget(button("Chat", partial(self.navigate, "channel", channel=space["channels"][0]["id"]),
+                                   "selected" if s.page == "channel" else "nav"))
+            items.addSpacing(10)
+            items.addWidget(label(f"MEMBERS  ·  {len(space['members'])}", "section"))
+            for member in space["members"]:
+                items.addWidget(label(member["name"]))
         else:
+            count = len(s.invites) + sum(not f["accepted"] and not f["outgoing"] for f in s.links)
+            for key, title in [("friends", "Friends"), ("requests", f"Requests   ·   {count}"),
+                               ("global", "#   Global chat"), ("groups", "Group chats")]:
+                side.addWidget(button(title, partial(self.navigate, key), "selected" if s.page == key else "nav"))
+            side.addSpacing(10)
             items.addWidget(label("DIRECT MESSAGES", "section"))
             for link in s.links:
                 if link["accepted"]:
@@ -306,7 +395,8 @@ class Window(QMainWindow):
         items.addStretch()
         side.addWidget(scroll(listing), 1)
         side.addWidget(label("●   " + s.user, "online"))
-        side.addWidget(button("Settings", partial(self.navigate, "settings"), "nav"))
+        if not space:
+            side.addWidget(button("Settings", partial(self.navigate, "settings"), "nav"))
         main, self.body = panel(padding=22)
         layout.addWidget(main, 1)
         self.alert = label("", "error")
@@ -356,18 +446,16 @@ class Window(QMainWindow):
                                ("Decline", partial(self.change, "reject", user=name))]
                 rows.addWidget(card(name, detail, actions))
             empty = "No pending requests." if requests else "Add a friend using their username."
-        elif s.page in ("groups", "servers"):
-            group = s.page == "groups"
-            kind, title = ("group", "New group chat") if group else ("server", "New server")
-            self.heading("Group chats" if group else "Servers",
-                         [("+  " + title, partial(self.ask, "create", "name", title, kind=kind), "primary")])
+        elif s.page == "groups":
+            self.heading("Group chats", [("+  New group chat", partial(
+                self.ask, "create", "name", "New group chat", kind="group"), "primary")])
             for item in s.spaces:
-                if item["kind"] == kind:
+                if item["kind"] == "group":
                     count = len(item["members"])
                     members = "1 member" if count == 1 else f"{count} members"
                     rows.addWidget(card(item["name"], f"{members}  ·  {ROLES[item['role']]}",
                                         [("Open", partial(self.navigate, "channel", channel=item["channels"][0]["id"]))]))
-            empty = "Create a space or accept an invitation in Requests."
+            empty = "Create a group chat or accept an invitation in Requests."
         elif s.page == "members":
             current = next((x for x in s.spaces if x["id"] == s.target["space"]), None)
             if not current:
@@ -480,7 +568,12 @@ class Window(QMainWindow):
 
 def main() -> None:
     """Launch the desktop client."""
+    packaged = getattr(sys, "frozen", False) and sys.platform == "win32"
+    if packaged and updates.launch_installed():
+        return
     app = QApplication([])
     window = Window()
+    if packaged:
+        window.check_updates()
     window.show()
     app.exec()

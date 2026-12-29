@@ -18,7 +18,8 @@ incremental changes and prior approval for architecture decisions.
 New PyQt6 desktop app lives in [client/](client/README.md). Run from repo
 root with `python -m client`. Keep the old main checkout and EXE intact.
 Windows build: `python -m tools.build_client` writes a versioned EXE to dist/.
-Run `python -m unittest client.test_auth -v` for the separate English login and registration forms.
+Run `python -m unittest client.test_auth client.test_updates -v` for desktop tests.
+Minimum 0.2.1. See [signed update workflow](client/README.md) before releasing.
 
 - Run from repo root. loads.py uses relative paths. Tests live in tests/.
 - `python run_server.py --logs` opens a separate Windows log viewer. Use

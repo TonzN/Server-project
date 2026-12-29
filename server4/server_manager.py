@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import logging
+import re
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import time
@@ -98,6 +99,15 @@ async def dispatch_action(action: str, data: Any, token: str | None) -> str | di
     return result if action == "social" else str(result)
 
 
+def supported_client(data: object) -> bool:
+    """Check the declared desktop release independently of protocol version v."""
+    version = data.get("client_version") if isinstance(data, dict) else None
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", version):
+        return False
+    minimum = tuple(map(int, config["minimum_client_version"].split(".")))
+    return tuple(map(int, version.split("."))) >= minimum
+
+
 async def client_recieve_handler(websocket, loop, recieve_timout):
     """
     Handles messages from a client websocket connection.
@@ -126,6 +136,10 @@ async def client_recieve_handler(websocket, loop, recieve_timout):
         if packet:
             function = packet.action
             msg = packet.data
+            if function in ("create_user", "veus", "set_user") and not supported_client(msg):
+                logger.info("event=client_update_required")
+                await websocket.send(build_response("update_required", packet.tag).encode())
+                return False
             if function == "set_user" and isinstance(msg, dict):
                 # Only the receiving connection can supply the session socket.
                 msg = {**msg, "socket": websocket}

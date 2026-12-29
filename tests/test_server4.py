@@ -91,12 +91,13 @@ class SessionTests(unittest.TestCase):
 
 class AsyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_set_user_socket(self) -> None:
-        """Always use the connection receiving set_user, even for legacy clients."""
+        """Always use the connection receiving set_user."""
         for data in ({}, {"socket": None}, {"socket": "placeholder"}):
             with self.subTest(data=data):
                 socket = AsyncMock()
                 socket.recv.return_value = json.dumps(dict(action="set_user", tag="setup",
-                                                           data=data, token="token"))
+                                                           data=dict(data, client_version=server.config["minimum_client_version"]),
+                                                           token="token"))
                 with patch.object(server, "set_client", return_value=True) as handler:
                     await server.client_recieve_handler(socket, asyncio.get_running_loop(), 1)
                 self.assertIs(handler.await_args.args[0]["socket"], socket)

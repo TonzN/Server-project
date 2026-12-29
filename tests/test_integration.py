@@ -85,6 +85,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def call(self, client: tuple, action: str, data: object) -> str:
         """Send a protocol request and verify the reply framing and tag."""
         ws, token = client
+        if action in ("veus", "create_user", "set_user"):
+            data = dict(data, client_version=server.config["minimum_client_version"])
         await ws.send(json.dumps(dict(v=1, action=action, data=data, tag="test", token=token)))
         raw = await asyncio.wait_for(ws.recv(), 5)
         self.assertTrue(raw.endswith(b"\n"))
@@ -267,6 +269,21 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await db.db_get_user_profile("ada"))["permission_level"], "admin")
         self.assertEqual(await db.db_delete_user_profile("ada"), "DELETE 1")
         self.assertIsNone(await db.db_get_user_profile("ada"))
+
+    async def test_client_version(self) -> None:
+        """Reject absent, outdated and malformed versions before any database changes."""
+        for version in (None, "0.2.0", "invalid"):
+            ws, token = await self.connect()
+            data = dict(username="test", password="fixture-only")
+            if version is not None:
+                data["client_version"] = version
+            for action in ("create_user", "veus", "set_user"):
+                await ws.send(json.dumps(dict(action=action, token=token, data=data, tag="version")))
+                reply = json.loads(await asyncio.wait_for(ws.recv(), 4))
+                self.assertEqual(reply["data"], ["update_required", "version"])
+            await ws.close()
+        self.assertEqual(await self.pool.fetchval("SELECT COUNT(*) FROM users"), 0)
+        self.assertTrue(server.supported_client({"client_version": "0.10.0"}))
 
     async def test_login(self) -> None:
         """Reject a wrong password, verify an existing account and check ping."""
