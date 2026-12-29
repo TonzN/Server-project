@@ -11,7 +11,8 @@
 - [ ] Decide how the new friend inbox should interoperate with legacy DMs.
 - [x] Add signed, consent-based Windows updates and enforce client version 0.2.2.
 - [x] Keep server and private group sidebars separate from the S4 home menu.
-- [ ] Validate a live upgrade between two published updater-enabled versions.
+- [x] Verify the published 0.2.1 → 0.2.2 updater and cached Windows launch.
+- [ ] Check native Windows notification display with notifications enabled on a test PC.
 - [ ] Plan Authenticode signing, signing-key recovery and rotation.
 
 - [x] Resolve get_id, add group history and verify async routing for all actions.

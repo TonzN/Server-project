@@ -5,6 +5,9 @@
 Run commands from the repository root. The current desktop client requires
 the [versioned login flow](docs/authentication.md) and [social API](docs/phase4.md).
 
+Before a fresh installation, follow [migration 002 and read position key setup](docs/session-and-unread.md).
+The launcher does not create the key or migrate the live database.
+
 ## Start the one.com Ubuntu copy from Windows
 
 Requires Python, OpenSSH, the existing SSH key at ~/.ssh/id_ed25519 and a
