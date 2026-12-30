@@ -47,7 +47,8 @@ def sql_source(archive: zipfile.ZipFile) -> dict:
         """Normalize checkout line endings before comparison with installed files."""
         return archive.read(name).decode("utf-8-sig").replace("\r\n", "\n")
 
-    names = [n for n in archive.namelist() if n.startswith("server4/migrations/") and n.endswith(".sql")]
+    # The base folder holds tables for empty databases, never a pending migration.
+    names = [n for n in archive.namelist() if re.fullmatch(r"server4/migrations/[^/]+\.sql", n)]
     if "tools/social_grants.sql" not in archive.namelist() or not names:
         raise Notice("Missing migrations or tools/social_grants.sql. Rebuild from a complete project.")
     return {"files": {Path(n).name: read(n) for n in names}, "grants": read("tools/social_grants.sql")}
@@ -174,6 +175,7 @@ def build(project: Path, number: str, sha: str, requested: str = "") -> Build:
         if not version(floor) <= version(minimum) <= version(number):
             raise Notice(f"Choose a minimum from {floor} through {number}.")
         for args, error in [
+                (["client.build_signal"], "Signal build failed. Check Rust 1.98.1, MSVC and client requirements."),
                 (["unittest", "discover", "-s", "client", "-t", "."], "Client tests failed."),
                 (["tools.build_client"], "Windows build failed. Check PyInstaller and the project environment."),
                 (["tools.sign_client", "--minimum", minimum], "Signing failed. Check the Windows account and DPAPI signing key.")]:

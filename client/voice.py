@@ -3,6 +3,8 @@ import asyncio
 from collections.abc import Callable
 from contextlib import suppress
 
+from client.voice_settings import default_device
+
 
 class Call:
     def __init__(self, emit: Callable, leave: Callable) -> None:
@@ -27,6 +29,9 @@ class Call:
     async def command(self, action: str, data: dict) -> None:
         """Fail closed on media errors and release the server reservation."""
         async with self.lock:
+            if action == "devices":
+                self.list_devices()
+                return
             try:
                 if action == "join":
                     self.space, self.channel = data["space"], data["channel"]
@@ -53,11 +58,38 @@ class Call:
                 self.leave()
                 self.emit("voice_end", {"failed": True})
 
+    def list_devices(self) -> None:
+        """Report connected devices to settings without disturbing a call."""
+        from livekit import rtc
+
+        audio, found = self.audio, {}
+        try:
+            audio = audio or rtc.PlatformAudio()
+            found = {"input": [(d.id, d.name) for d in audio.recording_devices()],
+                     "output": [(d.id, d.name) for d in audio.playout_devices()]}
+        except Exception:
+            pass  # Settings keep showing the saved choice and the Windows default.
+        finally:
+            if audio and audio is not self.audio:
+                audio.close()
+        self.emit("voice_devices", found)
+
+    def select_devices(self, chosen: dict) -> None:
+        """Use the saved device if connected, otherwise the Windows default."""
+        for kind, devices, select in (
+                ("input", self.audio.recording_devices(), self.audio.set_recording_device),
+                ("output", self.audio.playout_devices(), self.audio.set_playout_device)):
+            known = {device.id for device in devices}
+            target = next((x for x in (chosen.get(kind), default_device(kind)) if x in known), None)
+            if target:
+                select(target)
+
     async def connect(self, data: dict) -> None:
-        """Subscribe to remote audio using the Windows default playback device."""
+        """Select devices before connecting, because LiveKit cannot switch them during playback."""
         from livekit import rtc
 
         self.audio = rtc.PlatformAudio()
+        self.select_devices(data.get("devices", {}))
         room = self.room = rtc.Room()
         self.muted, self.deaf = True, False
         for event in ("participant_connected", "participant_disconnected", "track_unpublished",

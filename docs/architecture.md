@@ -121,7 +121,7 @@ sequenceDiagram
     S-->>L: Ordered posts
 ```
 
-[The social handler](../server4/social_manager.py) checks membership on every send and history request. A private channel post is stored before notification. After commit, the service sends online recipients a content-free refresh hint. Only sockets that have used the social API receive these hints. The sender receives the post ID and reloads the conversation.
+[The social handler](../server4/social_manager.py) checks membership on every send and history request. A private channel post is stored before notification. After commit, the service sends online recipients a content-free refresh hint. Only sockets that have used the social API receive these hints. [Pushes](../server4/traffic.py) never wait for a slow client. One with more than 8 MiB of unread data is disconnected. The sender receives the post ID and reloads the conversation.
 
 The desktop combines closely spaced hints over 180 ms. It refreshes its snapshot and reloads the visible conversation. A periodic sync every 20 seconds also refreshes presence and recovers missed hints. Offline members load the committed rows when they return.
 
@@ -133,14 +133,14 @@ History queries fetch up to 51 rows in descending ID order. The extra row indica
 | --- | --- | --- |
 | Friend DM | `social.send` with `user` writes to `posts` even if the peer is offline | An accepted friendship is required to send and read |
 | Group or server channel | `social.send` with `channel` writes to `posts` and notifies members | Current membership in the parent space |
-| Global chat | `message_group` pushes to active members before writing to `messages`. The desktop reads pages through `social.global_history` | An active global subscription |
+| Global chat | `social.global_send` (or `message_group` from older clients) writes to `messages` before pushing to active members. A failed write returns an error and nothing is delivered. A failed push after saving still counts as sent. The desktop reads pages through `social.global_history` | An active global subscription |
 | Legacy DM | Old rows remain in storage | [Retired WebSocket actions](../server4/docs/websocket-access.md#retired-websocket-actions) are unavailable |
 
 Global history checks for a username collision with `global` because the older receiver column stores names for several kinds of destinations. New social messages use separate channel and peer references. No migration has merged the legacy inbox into friend DMs.
 
 ## PostgreSQL model
 
-The [base schema](../tools/server4_schema.sql) creates `users` and `messages`. [Migration 001](../server4/migrations/001_social.sql) adds the social tables and records the version in `server4_migrations`. [Migration 002](../server4/migrations/002_unread.sql) adds encrypted read positions and aggregate history cutoffs. See [read tracking, token rotation and traffic limits](../server4/docs/session-and-unread.md).
+The [base schema](../server4/migrations/base/000_users_messages.sql) creates `users` and `messages`. [Migration 001](../server4/migrations/001_social.sql) adds the social tables and records the version in `server4_migrations`. [Migration 002](../server4/migrations/002_unread.sql) adds encrypted read positions and aggregate history cutoffs. See [read tracking, token rotation and traffic limits](../server4/docs/session-and-unread.md).
 
 ```mermaid
 erDiagram
@@ -155,7 +155,7 @@ erDiagram
     USERS o|--o{ POSTS : "direct recipient"
 ```
 
-- **Users.** `users.id` is the primary key. Registration currently derives IDs from a configuration counter. The database does not enforce unique usernames. Social actions reject ambiguous peer lookups.
+- **Users.** `users.id` is the primary key. [Migration 009](../server4/migrations/009_account_ids.sql) lets PostgreSQL assign UUIDs to new accounts and enforces unique, case-sensitive usernames. Older IDs stay unchanged.
 - **Friendships.** One row stores the sender, recipient and acceptance flag. A unique index on the ordered pair prevents duplicate and crossed requests. Rejecting, cancelling or ending the friendship removes that row.
 - **Spaces.** A space has a display name and a kind, `group` or `server`. Creation inserts the owner and the first `general` channel in the same transaction. Display names can repeat across spaces. Channel names are unique within a space.
 - **Memberships and invitations.** Both use the space and account as a composite key. An invitation records its issuer. Accepting consumes the invitation and creates membership. Space administration locks the space row to serialize changes.
@@ -195,7 +195,7 @@ See the [social action reference](../server4/docs/phase4.md) for the operation n
 
 **Monitoring.** `python run_server.py --logs` follows the restricted rotating event log over SSH. Start with `server_ready`, `connection_opened`, `client_update_required`, `login_denied` and `login_accepted`. An open socket alone does not indicate a successful login. Keep credentials, tokens, profile rows and conversation contents out of diagnostic reports.
 
-**Transport and privacy.** TLS protects the network connection to Nginx. The service processes message text and stores readable content in PostgreSQL. SuperApp does not provide end-to-end encryption. Use synthetic data in this shared test environment.
+**Transport and privacy.** TLS protects the network connection to Nginx. The local [Signal DM preview](signal-dms.md) uses Rust and PyO3 on Windows to encrypt new private messages and edits. Migration 008 stores envelopes and public bundles. Channels, groups, global chat and legacy history remain server-readable. Use synthetic data in this shared test environment.
 
 ## Operator workflows
 
@@ -214,7 +214,7 @@ If the service fails to start, the installer attempts to restore the previous co
 
 ## Server voice channels
 
-Migration 007 stores channel names under a server. The social API authorizes membership and returns short-lived LiveKit credentials to the client worker. The worker runs WebRTC independently of the chat heartbeat and closes media on session shutdown. Windows uses its default devices with local echo cancellation and noise suppression. See [media topology, setup and limitations](../ops/livekit/README.md).
+Migration 007 stores channel names under a server. The social API authorizes membership and returns short-lived LiveKit credentials to the client worker. The worker runs WebRTC independently of the chat heartbeat and closes media on session shutdown. The client selects the devices saved under Voice settings before connecting, or the Windows default sound devices. WebRTC alone would use the default communications device, which can be a silent virtual headset. Echo cancellation and noise suppression run locally. See [media topology, setup and limitations](../ops/livekit/README.md).
 
 ## Releases and verification
 

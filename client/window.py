@@ -12,11 +12,16 @@ from client import __version__, updates
 from client.message_actions import DeleteDialog, InlineEdit, message_card, message_menu
 from client.state import State
 from client.transport import ENDPOINT
+from client.voice_settings import VoiceSettings, saved_devices
 from client.widgets import (STYLE, Composer, button, card, decode_icon, encode_icon, label,
                             panel, pick_emoji, profile_avatar, scroll, voice_icon)
 from client.worker import Worker
 
 ERRORS = {
+    "encryption_required": "Encrypted direct messages require the updated Windows client and server.",
+    "device_missing": "Your friend needs to sign in with the updated Windows client before you can send a DM.",
+    "device_changed": "The registered device key does not match. Direct messages are blocked.",
+    "device_unavailable": "Cannot access your protected Signal keys. No message was sent.",
     "build_required": "This build is not approved. Download the official Windows release and try again.",
     "voice_full": "This voice channel already has eight participants.",
     "voice_busy": "Leave your current voice channel first.",
@@ -145,7 +150,7 @@ class Window(QMainWindow):
 
     def login_view(self, register: bool | None = None, error: str = "", user: str = "") -> None:
         """Show the entry menu or one dedicated form, with no cross-mode submission."""
-        self.call = self.joining = None
+        self.call = self.joining = self.rejoin = None
         self.read_timer.stop()
         self.pending_read = None
         self.last_read = {}
@@ -246,10 +251,15 @@ class Window(QMainWindow):
             self.confirm_password.clear()
         self.state = State(user)
         self.worker = Worker(self.url, user, password, self.registering)
+        self.choose_devices()
         self.worker.received.connect(self.receive)
         self.worker.finished.connect(self.done)
         self.failure = ""
         self.worker.start()
+
+    def choose_devices(self) -> None:
+        """Hand the saved audio devices to the worker for the next voice connection."""
+        self.worker.devices = saved_devices(self.settings)
 
     def done(self) -> None:
         """Dispose of the worker after its loop has stopped."""
@@ -293,6 +303,9 @@ class Window(QMainWindow):
             return
         if event in ("voice", "voice_end"):
             self.voice_event(event, info)
+        elif event == "voice_devices":
+            if self.state.page == "settings":
+                self.voice_settings.fill(info)
         elif event == "closed":
             self.failure = ERRORS.get(info["code"], "Could not connect to the server.")
             if self.registering is None or info["code"] == "in_use":
@@ -338,7 +351,14 @@ class Window(QMainWindow):
     def reply(self, info: dict) -> None:
         """Apply acknowledgements only to the conversation that requested them."""
         op, data = info["op"], info["data"]
-        if op == "get_avatars":
+        if op == "safety_number":
+            if info["generation"] == self.state.generation:
+                digits = data["number"]
+                number = " ".join(digits[i:i+5] for i in range(0, len(digits), 5))
+                QMessageBox.information(self, "Verify conversation",
+                                        "Compare this safety number with your friend in person or by phone. "
+                                        "If it differs, stop messaging.\n\n" + number)
+        elif op == "get_avatars":
             self.fetching_profiles = False
             for name, (version, image) in data["avatars"].items():
                 if self.versions.get(name) == version:
@@ -439,6 +459,8 @@ class Window(QMainWindow):
             return
         s = self.state
         key, mid = s.stream(), s.posts[-1]["id"]
+        if s.page == "dm" and any(row.get("unavailable") for row in s.posts):
+            return
         if key not in s.unread or self.pending_read or self.last_read.get(key, 0) >= mid:
             return
         self.pending_read = key, mid
@@ -763,7 +785,7 @@ class Window(QMainWindow):
         channel.setText(channel.fontMetrics().elidedText(path, Qt.TextElideMode.ElideRight, 130))
         lines.addWidget(channel)
         row.addWidget(title, 1)
-        leave = button("", partial(self.worker.audio, "leave"), "voiceAction")
+        leave = button("", self.leave_voice, "voiceAction")
         voice_icon(leave, "leave", "Leave voice")
         row.addWidget(leave)
         controls.addWidget(top)
@@ -782,6 +804,15 @@ class Window(QMainWindow):
         return next((c for space in self.state.spaces if space["id"] == self.call["space"]
                      for c in space.get("voice_channels", []) if c["id"] == self.call["channel"]), None)
 
+    def leave_voice(self, reconnect: bool = False) -> None:
+        """Only an explicit settings action may request a muted rejoin."""
+        if reconnect and (not self.call or self.call["deaf"] or self.rejoin):
+            return
+        self.rejoin = self.call["channel"] if reconnect else None
+        if self.state.page == "settings":
+            self.voice_settings.finish_test()
+        self.worker.audio("leave")
+
     def join_voice(self, channel: int) -> None:
         """Return to an existing call or request a muted connection."""
         if self.call and channel == self.call["channel"]:
@@ -799,6 +830,9 @@ class Window(QMainWindow):
         self.joining = None
         first = not self.call
         if event == "voice_end":
+            channel, self.rejoin = self.rejoin, None
+            resume = (channel and self.call and channel == self.call["channel"]
+                      and not info["failed"] and self.voice_channel())
             self.call = None
             space = self.state.space()
             if self.state.page == "voice" and space:
@@ -807,6 +841,8 @@ class Window(QMainWindow):
                 self.render()
             if info["failed"]:
                 self.notice(ERRORS["voice_unavailable"])
+            elif resume:
+                self.join_voice(channel)
             return
         self.call = info
         if not self.voice_channel():
@@ -819,6 +855,8 @@ class Window(QMainWindow):
 
     def paint_voice(self) -> None:
         """Refresh controls and show connected participants, including muted speakers."""
+        if self.state.page == "settings":
+            self.voice_settings.set_call(self.call)
         voice_icon(self.mic, "mic", "Unmute" if self.call["muted"] else "Mute", self.call["muted"])
         self.mic.setEnabled(not self.call["deaf"])
         voice_icon(self.listen, "listen", "Listen" if self.call["deaf"] else "Deafen", self.call["deaf"])
@@ -934,6 +972,11 @@ class Window(QMainWindow):
             picture = card("Profile picture", detail, actions)
             picture.findChild(QPushButton).setEnabled(self.supports_profiles)
             rows.addWidget(picture)
+            reconnect = partial(self.leave_voice, True) if self.call else None
+            self.voice_settings = VoiceSettings(self.settings, self.choose_devices, reconnect)
+            self.voice_settings.set_call(self.call)
+            rows.addWidget(self.voice_settings)
+            self.worker.audio("devices")
             for key, text in [("compact", "Compact messages"), ("time", "Show timestamps"),
                               ("notifications", "Desktop notifications while SuperApp is in the background")]:
                 box = QCheckBox(text)
@@ -950,6 +993,9 @@ class Window(QMainWindow):
         s = self.state
         actions = []
         title = s.target.get("user", "#   Global chat")
+        if s.page == "dm":
+            actions.append(("Safety number", partial(self.worker.submit, "safety_number",
+                                                      s.target.copy(), generation=s.generation)))
         if space:
             channel = next(c for c in space["channels"] if c["id"] == s.target["channel"])
             title = space["name"] + "   /   # " + channel["name"] if space["kind"] == "server" else space["name"]
@@ -974,6 +1020,8 @@ class Window(QMainWindow):
         self.composer = Composer()
         self.composer.setMaxLength(4000)
         self.composer.setPlaceholderText("Write a message…")
+        if s.page == "dm":
+            self.composer.setPlaceholderText("Write an encrypted message…")
         key = (s.page, tuple(s.target.items()))
         self.composer.setText(self.drafts.get(key, ""))
         self.composer.textChanged.connect(partial(self.drafts.__setitem__, key))
@@ -1012,6 +1060,9 @@ class Window(QMainWindow):
             return
         generation = s.generation
         if op == "edit":
+            if msg.get("unavailable"):
+                self.notice("Unlock the original message before editing it.")
+                return
             if self.editor:
                 self.editor.setFocus()
                 self.timeline.ensureWidgetVisible(self.editor)
@@ -1086,6 +1137,8 @@ class Window(QMainWindow):
             self.editor = None
         for msg in visible:
             line, entry = message_card(msg, "card", 10, show_time)
+            if self.state.page == "dm" and not msg.get("encrypted"):
+                entry.addWidget(label("Legacy message · not end-to-end encrypted", "muted"))
             if self.editor and msg["id"] == self.editor.message["id"]:
                 entry.addWidget(self.editor)
                 if self.editor.isReadOnly():

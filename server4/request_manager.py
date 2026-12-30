@@ -1,4 +1,3 @@
-import json
 import logging
 import time
 
@@ -7,7 +6,6 @@ from data_contracts import OnlineResponse, RoomJoined
 from database_manager import get_all_online_users, get_user
 from group_manager import (create_2user_room, get_2user_room_id, get_group,
                            leave_2user_room, switch2_user_room)
-from loads import config, config_path
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +22,6 @@ def show_online_users(msg, token, *, auth_user: UserContext):
        return: {"data": users, "signal": signal}"""
     return OnlineResponse(data={"data": list(get_all_online_users())}, signal=msg)
 
-
-def update_users_count(amount = 1):
-    """Updates the user count in the config file"""
-    config["user_count"] += amount
-    with open(config_path, "w") as file:
-        json.dump(config, file, indent=4)  
 
 @authenticated(denied="join_group_chat->invalid token")
 def join_group_chat(group_name, token, *, auth_user: UserContext):

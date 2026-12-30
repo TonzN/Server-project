@@ -1,5 +1,6 @@
 """Exercise real database operations and loopback WebSockets on isolated Ubuntu fixtures."""
 import asyncio
+import base64
 from contextlib import redirect_stdout
 import io
 import json
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from unittest.mock import patch
 
 import asyncpg
@@ -19,7 +21,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server4"))
 import server_manager as server
 import database_manager as db
 import group_manager as groups
-import request_manager as requests
 
 
 @unittest.skipUnless(os.getenv("SERVER4_INTEGRATION") == "1", "Kjør python run_server.py --test for å ta med integrasjonstestene.")
@@ -49,18 +50,16 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.pool = await asyncpg.create_pool(host=str(self.root), port=5432, user="tester",
                                              database="postgres", min_size=1, max_size=4)
         self.addAsyncCleanup(self.pool.close)
-        schema = Path(__file__).resolve().parents[1] / "tools/server4_schema.sql"
+        migrations = Path(__file__).resolve().parents[1] / "server4/migrations"
         await self.pool.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
-        await self.pool.execute(schema.read_text(encoding="utf-8"))
-        for migration in sorted((schema.parents[1] / "server4/migrations").glob("*.sql")):
+        await self.pool.execute((migrations / "base/000_users_messages.sql").read_text(encoding="utf-8"))
+        for migration in sorted(migrations.glob("*.sql")):
             await self.pool.execute(migration.read_text(encoding="utf-8"))
         patches = [patch.object(server.read_positions, "master", return_value=secrets.token_bytes(32)),
                    patch.object(server, "traffic", server.Traffic()),
                    patch.object(server.utils, "runtime_settings",
                                 return_value={"SERVER4_JWT_SECRET": secrets.token_urlsafe(48)}),
                    patch.dict(db.server_pool._pools, {"main_pool": self.pool}),
-                   patch.object(requests, "config_path", self.root / "config.json"),
-                   patch.dict(server.config, user_count=1),
                    patch.dict(groups._groups, {"global": groups.GroupChat("global")}, clear=True)]
         for registry in (db._user_profiles, db._online_users, groups._rooms,
                          groups._room_invites, groups._user_room2):
@@ -108,7 +107,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def existing_user(self, name: str) -> tuple:
         """Log in from a seeded account independently of registration."""
         await db.db_add_user_profile([name, server.utils.hash_password("fixture-only"),
-                                      name, "basic", "normal"])
+                                      "basic", "normal"])
         return await self.sign_in(name)
 
     async def sign_in(self, name: str) -> tuple:
@@ -141,10 +140,54 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(payload["ok"], payload.get("error"))
             return payload["result"]
 
+    @staticmethod
+    def device() -> dict:
+        """Opaque public fixtures for relay tests. Windows tests use actual Signal keys."""
+        lengths = dict(identity=33, signed=33, signature=64, kyber=1569, kyber_signature=64)
+        return dict(registration=1, **{name: base64.b64encode(secrets.token_bytes(n)).decode()
+                                      for name, n in lengths.items()})
+
+    @staticmethod
+    def sealed() -> str:
+        """Return an opaque test envelope with no cleartext."""
+        return "3." + base64.b64encode(secrets.token_bytes(256)).decode()
+
+    async def test_signal_dm(self) -> None:
+        """Require both devices, pin identities and never accept a DM plaintext downgrade."""
+        a, b = await self.register("ada"), await self.register("bob")
+        bundle = self.device()
+        await self.social(a, "signal_publish", "invalid_data", bundle=dict(bundle, private="invalid"))
+        await self.social(a, "signal_publish", bundle=bundle)
+        await self.social(a, "signal_publish", bundle=bundle)
+        await self.social(a, "signal_publish", "device_changed", bundle=self.device())
+        await self.social(b, "signal_bundle", "forbidden", user="ada")
+        await self.social(a, "request", user="bob")
+        await self.social(b, "accept", user="ada")
+        self.assertEqual((await self.social(b, "signal_bundle", user="ada"))["bundle"], bundle)
+        await self.social(a, "signal_bundle", "device_missing", user="bob")
+        await self.social(a, "send", "device_missing", user="bob", sealed=self.sealed())
+        await self.social(b, "signal_publish", bundle=self.device())
+        await self.social(a, "send", "encryption_required", user="bob", body="fixture")
+        await self.social(a, "send", "encryption_required", user="bob", body="fixture", sealed=self.sealed())
+        await self.social(a, "send", "invalid_data", user="bob", sealed="3.invalid")
+        await self.pool.execute("""INSERT INTO posts(author,peer,body)
+            SELECT a.id,b.id,'legacy' FROM users a, users b WHERE a.username='ada' AND b.username='bob'""")
+        wire = self.sealed()
+        mid = (await self.social(a, "send", user="bob", sealed=wire))["id"]
+        rows = (await self.social(b, "history", user="ada"))["posts"]
+        self.assertEqual([(r["body"], r["sealed"]) for r in rows], [("legacy", None), ("", wire)])
+        await self.social(a, "edit", "encryption_required", user="bob", id=mid, body="fixture")
+        await self.social(a, "delete", user="bob", id=mid)
+        self.assertTrue(await self.pool.fetchval("SELECT deleted AND sealed IS NULL FROM posts WHERE id=$1", mid))
+        await self.social(b, "unfriend", user="ada")
+        await self.social(a, "signal_bundle", "forbidden", user="bob")
+
     async def test_friend_flow(self) -> None:
         """Only the recipient can accept. Preserve requests and private messages offline."""
         a = await self.register("ada")
         b = await self.register("bob")
+        for client in (a, b):
+            await self.social(client, "signal_publish", bundle=self.device())
         await self.social(b, "sync")
         await self.social(a, "request", "self", user="ada")
         await self.social(a, "request", user="bob")
@@ -161,7 +204,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.social(b, "sync"))["links"][0]["outgoing"])
         await self.social(b, "accept", user="ada")
         await b[0].close()
-        await self.social(a, "send", user="bob", body="fixture")
+        await self.social(a, "send", user="bob", sealed=self.sealed())
         b = await self.sign_in("bob")
         self.assertEqual(len((await self.social(b, "history", user="ada"))["posts"]), 1)
         await self.social(a, "unfriend", user="bob")
@@ -342,8 +385,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         operations = (
             "sync set_avatar get_avatars get_icon request accept reject cancel unfriend "
             "create invite revoke join decline leave remove promote demote rename_space set_icon "
-            "channel rename_channel voice_create voice_join voice_leave global_history "
-            "history send mark_read edit delete"
+            "channel rename_channel voice_create voice_join voice_leave global_history global_send "
+            "history send mark_read edit delete signal_publish signal_bundle"
         )
         for op in operations.split():
             with self.subTest(op=op):
@@ -418,6 +461,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_message_changes(self) -> None:
         """Authorize author and conversation, clear unread, and audit without content."""
         a, b = await self.register("ada"), await self.register("bob")
+        for client in (a, b):
+            await self.social(client, "signal_publish", bundle=self.device())
         await self.social(a, "request", user="bob")
         await self.social(b, "accept", user="ada")
         await self.social(a, "create", kind="server", name="test")
@@ -425,16 +470,17 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         cid = space["channels"][0]["id"]
         await self.social(a, "invite", space=space["id"], user="bob")
         await self.social(b, "join", space=space["id"])
-        mid = (await self.social(a, "send", user="bob", body="original"))["id"]
+        mid = (await self.social(a, "send", user="bob", sealed=self.sealed()))["id"]
         await self.social(b, "delete", "forbidden", user="ada", id=mid)
         await self.social(a, "delete", "forbidden", channel=cid, id=mid)
-        await self.social(a, "edit", "invalid_data", user="bob", id=mid, body=" ")
-        await self.social(a, "edit", user="bob", id=mid, body="changed")
+        await self.social(a, "edit", "invalid_data", user="bob", id=mid, sealed=" ")
+        changed = self.sealed()
+        await self.social(a, "edit", user="bob", id=mid, sealed=changed)
         row = (await self.social(b, "history", user="ada"))["posts"][0]
-        self.assertTrue(row["edited"] and row["body"] == "changed")
+        self.assertTrue(row["edited"] and row["sealed"] == changed)
         await self.social(a, "delete", user="bob", id=mid)
         self.assertFalse((await self.social(b, "sync"))["unread"])
-        await self.social(a, "edit", "forbidden", user="bob", id=mid, body="restore")
+        await self.social(a, "edit", "forbidden", user="bob", id=mid, sealed=self.sealed())
         await self.social(a, "delete", "forbidden", user="bob", id=mid)
         post = (await self.social(a, "send", channel=cid, body="fixture"))["id"]
         await self.social(b, "edit", "forbidden", channel=cid, id=post, body="no")
@@ -465,6 +511,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_unread(self) -> None:
         """Private cursors survive reconnect and cannot cross conversation boundaries."""
         a, b = await self.register("ada"), await self.register("bob")
+        for client in (a, b):
+            await self.social(client, "signal_publish", bundle=self.device())
         await self.social(a, "request", user="bob")
         await self.social(b, "accept", user="ada")
         await self.social(a, "create", kind="group", name="team")
@@ -472,8 +520,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         cid = space["channels"][0]["id"]
         await self.social(a, "invite", space=space["id"], user="bob")
         await self.social(b, "join", space=space["id"])
-        first = (await self.social(a, "send", user="bob", body="one"))["id"]
-        second = (await self.social(a, "send", user="bob", body="two"))["id"]
+        first = (await self.social(a, "send", user="bob", sealed=self.sealed()))["id"]
+        second = (await self.social(a, "send", user="bob", sealed=self.sealed()))["id"]
         group = (await self.social(a, "send", channel=cid, body="three"))["id"]
         self.assertFalse((await self.social(a, "sync"))["unread"])
         counts = (await self.social(b, "sync"))["unread"]
@@ -548,6 +596,21 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await connect(False)
             self.assertEqual(events, ["ready", "ready"])
 
+    async def test_older_server(self) -> None:
+        """The desktop falls back to the string reply when structured sending is not announced."""
+        import social_manager
+        current = social_manager.snapshot
+
+        async def older(*args) -> dict:
+            view = await current(*args)
+            del view["global_send"]
+            return view
+
+        with patch.object(social_manager, "snapshot", older), \
+                patch.object(server, "message_group", wraps=server.message_group) as legacy:
+            await self.test_desktop_transport()
+        legacy.assert_called_once()
+
     async def test_desktop_transport(self) -> None:
         """Run the actual desktop transport against an isolated WebSocket listener."""
         from client.transport import session
@@ -602,7 +665,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_profile_crud(self) -> None:
         """Exercise inserts, lookups, updates and deletion via the server pool."""
-        self.assertEqual(await db.db_add_user_profile(["ada", "dummy", "01", "basic", "normal"]),
+        self.assertEqual(await db.db_add_user_profile(["ada", "dummy", "basic", "normal"]),
                          "INSERT 0 1")
         self.assertEqual(await db.db_add_user_data("ada", "permission_level", "admin"), "UPDATE 1")
         self.assertEqual((await db.db_get_user_profile("ada"))["permission_level"], "admin")
@@ -660,7 +723,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_login(self) -> None:
         """Reject a wrong password, verify an existing account and check ping."""
         await db.db_add_user_profile(["ada", server.utils.hash_password("fixture-only"),
-                                      "01", "basic", "normal"])
+                                      "basic", "normal"])
         client = await self.connect()
         data = {"username": "ada", "password": "wrong"}
         self.assertEqual(await self.call(client, "veus", data), "0")
@@ -725,7 +788,42 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_get_id(self) -> None:
         """The authenticated account determines the ID even with unrelated input."""
         client = await self.register("ada")
-        self.assertEqual(await self.call(client, "get_id", ["bob"]), "#00001")
+        account = await self.pool.fetchval("SELECT id FROM users WHERE username='ada'")
+        self.assertEqual(await self.call(client, "get_id", ["bob"]), "#" + account)
+        uuid.UUID(account)
+
+    async def test_unique_username(self) -> None:
+        """Two simultaneous registrations of one name create a single account."""
+        clients = [await self.connect() for _ in range(2)]
+        data = dict(username="ada", password="fixture-only")
+        with patch.object(server, "db_get_user_profile", return_value=None):
+            replies = await asyncio.gather(*(self.call(c, "create_user", data) for c in clients))
+        self.assertEqual(sorted(replies), ["1", "False"])
+        self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM users"), 1)
+        self.assertIsNone(await db.db_add_user_profile(["ada", "dummy", "basic", "normal"]))
+        self.assertEqual(await db.db_add_user_profile(["Ada", "dummy", "basic", "normal"]), "INSERT 0 1")
+
+    async def test_global_send(self) -> None:
+        """Return the stored ID, push to old and new clients, and require a subscription."""
+        ada, bob = await self.register("ada"), await self.register("bob")
+        await self.social(ada, "global_send", "forbidden", body="fixture")
+        for client in (ada, bob):
+            await self.call(client, "join_group_chat", ["global"])
+        for values in (dict(body=" "), dict(body="x" * 4001), dict(body="fixture", sender="bob"), {}):
+            await self.social(ada, "global_send", "invalid_data", **values)
+        mid = (await self.social(ada, "global_send", body="fixture"))["id"]
+        push = json.loads(await asyncio.wait_for(bob[0].recv(), 3))
+        self.assertEqual(push, {"data": [{"user": "[global]ada", "message": "fixture", "signal": "chat"}, "chat"],
+                                "signals": "chat"})
+        post, = (await self.social(bob, "global_history"))["posts"]
+        self.assertEqual((post["id"], post["author"], post["body"]), (mid, "ada", "fixture"))
+        with patch("traffic.broadcast", side_effect=OSError):
+            await self.social(ada, "global_send", body="second")
+        self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM messages"), 2)
+        await self.pool.execute("ALTER TABLE messages RENAME TO messages_offline")
+        await self.social(ada, "global_send", "unavailable", body="lost")
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(bob[0].recv(), 0.3)
 
     async def test_group_history(self) -> None:
         """Global history requires a current subscription and follows message ID order."""
@@ -812,7 +910,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         """A matching username makes the receiver ambiguous and must deny group history."""
         ada = await self.existing_user("ada")
         await self.call(ada, "join_group_chat", ["global"])
-        await db.db_add_user_profile(["global", "dummy", "02", "basic", "normal"])
+        await db.db_add_user_profile(["global", "dummy", "basic", "normal"])
         await db.db_add_message(["ada", "global", "fixture"])
         self.assertEqual((await self.social(ada, "global_history"))["posts"], [])
 
@@ -887,11 +985,12 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         names = [f"client{i}" for i in range(4)]
         password_hash = server.utils.hash_password("fixture-only")
         for name in names:
-            await db.db_add_user_profile([name, password_hash, name, "basic", "normal"])
+            await db.db_add_user_profile([name, password_hash, "basic", "normal"])
+        accounts = dict(await self.pool.fetch("SELECT username, id FROM users"))
         clients = await asyncio.gather(*(self.sign_in(name) for name in names))
         for _ in range(5):
             ids = await asyncio.gather(*(self.call(client, "get_id", []) for client in clients))
-            self.assertEqual(ids, ["#" + name for name in names])
+            self.assertEqual(ids, ["#" + accounts[name] for name in names])
         await asyncio.gather(*(client[0].close() for client in clients))
         self.listener.close()
         await asyncio.wait_for(self.listener.wait_closed(), 5)
@@ -916,7 +1015,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_revoked_shutdown(self) -> None:
         """Recheck the role on every shutdown request."""
         await db.db_add_user_profile(["ada", server.utils.hash_password("fixture-only"),
-                                      "01", "admin", "normal"])
+                                      "admin", "normal"])
         ada = await self.sign_in("ada")
         await db.db_add_user_data("ada", "permission_level", "basic")
         self.assertEqual(await self.call(ada, "kill_server", []),

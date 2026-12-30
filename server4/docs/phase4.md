@@ -2,7 +2,7 @@
 
 ## Message changes
 
-Use `social` with `op` set to `edit` or `delete`, the message `id` and exactly one destination (`channel`, `user` or `"global":true`). Only edits include a `body` (1–4,000 characters). The service checks current membership or friendship, authenticated authorship and the target row. Global operations require subscription and a unique sender name. Deleted messages cannot be restored or edited.
+Use `social` with `op` set to `edit` or `delete`, the message `id` and exactly one destination (`channel`, `user` or `"global":true`). DM edits require `sealed`. Other edits use `body` (1–4,000 characters). The service checks current membership or friendship, authenticated authorship and the target row. Global operations require subscription and a unique sender name. Deleted messages cannot be restored or edited.
 
 History excludes deleted rows before applying the page limit. A targeted refresh removes a missing ID from the local timeline. Deletion overwrites the live body with an empty string and excludes it from unread counts. The same transaction inserts a timestamp and an AES-GCM encrypted tuple of account, source table and message ID into `deletion_audit`. The derived audit key has a separate purpose label under the read position master. Preserve the original master during recovery. No original text is retained in the audit. Backups and PostgreSQL storage history may retain previous versions.
 
@@ -28,7 +28,9 @@ After [login](authentication.md), send `action="social"` with a unique request t
 | `invite`, `revoke`, `remove` | `space`, `user` | Invite a user, revoke a pending invitation or remove a member |
 | `promote`, `demote` | `space`, `user` | Change a member's admin role within the space |
 | `join`, `decline`, `leave` | `space` | Accept or decline an invitation, or leave as a member or admin |
-| `send` | Either `channel` or `user`, plus `body` | Store a private post of up to 4,000 characters |
+| `signal_publish` | Public `bundle` | Register one device for the current account |
+| `signal_bundle` | `user` | Retrieve an accepted friend's public bundle |
+| `send` | `channel` with `body`, or `user` with `sealed` | Store a channel post or [encrypted DM](../../docs/signal-dms.md) |
 | `history` | Either `channel` or `user`, optional `before` | Read up to 50 posts with IDs below the cursor |
 | `global_history` | Optional `before` | Read global chat after joining the global room |
 
@@ -59,7 +61,7 @@ The invitation becomes visible under `invites` in Leo's next `sync`. Leo needs t
 ## Response shapes
 
 - `sync` returns `links` with acceptance, direction and online status, `invites` with the inviter and space details, and `spaces` with channels, members and the caller's role. Owners and admins also see pending usernames.
-- `send` returns the new message `id`. The desktop then requests history. Global sending still uses `message_group`.
+- `send` returns the new message `id`. The desktop then requests history. `global_send` takes only `body`, requires a current global subscription and also returns `id`. Other members receive the same `chat` push as before. `sync.global_send = 1` announces support, and the desktop falls back to `message_group` without it.
 - History returns `posts` ordered by ascending ID and a `more` flag. Each post contains `id`, `author`, `body` and `sent`.
 - A denial returns `ok=false` and an error code such as `forbidden`, `wrong_state` or `conflict`. The desktop maps these codes to English messages.
 - After commit, an online peer who has used the social API can receive `{"data":[{"event":"refresh"},"social_event"]}`. This tells the client to fetch current state. It carries no private message text.

@@ -1,13 +1,16 @@
 """Single-reader WSS transport. No GUI or filesystem access."""
 import asyncio
+import os
 from pathlib import Path
 import sys
 from collections.abc import Callable
 
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 from client import __version__
 from client.contracts import ClientError, build_proof, file_mark, packet, result, unpack
+from client.secure_dm import DirectMessages
 
 ENDPOINT = "wss://vps-5510.onecom-cloud.one/ws"
 
@@ -77,7 +80,15 @@ async def session(url: str, user: str, password: str, register: bool,
         del credentials, password
         if await call("join_group_chat", ["global"]) != "join_group_chat->success":
             raise ClientError("global")
-        initial = result(await call("social", {"op": "sync"}))
+
+        async def social(op: str, values: dict) -> dict:
+            """Keep key exchange inside the existing single-reader command queue."""
+            return result(await call("social", dict(values, op=op)))
+
+        initial = await social("sync", {})
+        direct = DirectMessages(social)
+        if initial.get("signal_dm") == 1 and os.name == "nt":
+            await direct.enroll(url, user)
         emit("ready", initial)
         heartbeat = loop.time() + 8
         while True:
@@ -111,12 +122,20 @@ async def session(url: str, user: str, password: str, register: bool,
                 return
             op, payload, context = command
             try:
-                if op == "global_send":
+                if op == "global_send" and initial.get("global_send") != 1:
+                    # An older server only has the string reply.
                     if await call("message_group", ["global", payload["body"]]) != "Sent message to global":
                         raise ClientError("send")
                     value = {}
+                elif "user" in payload and op in ("send", "edit", "delete", "history", "safety_number"):
+                    try:
+                        value = await direct.process(op, payload, context.get("changed"))
+                    except (ClientError, ConnectionClosed):
+                        raise
+                    except Exception:
+                        raise ClientError("device_unavailable") from None
                 else:
-                    value = result(await call("social", dict(payload, op=op)))
+                    value = await social(op, payload)
                 emit("reply", dict(op=op, data=value, **context))
             except ClientError as exc:
                 if str(exc) in ("unauthorized", "protocol"):

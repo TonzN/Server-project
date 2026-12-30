@@ -7,7 +7,7 @@ from argon2 import PasswordHasher
 import jwt
 
 from database_manager import get_profile
-from loads import config, runtime_settings
+from loads import runtime_settings
 
 logger = logging.getLogger(__name__)
 
@@ -27,17 +27,6 @@ def verify_password(stored_hash, provided_password):
         return True
     except:
         return False
-
-def gen_user_id():
-    """Generates a user ID based on the user count in the config file.
-       \nThe ID is a 5-digit number, padded with leading zeros if necessary."""
-    creation_id = str(config["user_count"])
-    id = ""
-    for i in range(5-len(creation_id)):
-        id += "0"
-    id += creation_id
-    config["user_count"]
-    return id
 
 def get_id(msg: object, token: str) -> str:
     """Ignore client input and return the authenticated ID or the legacy denial."""

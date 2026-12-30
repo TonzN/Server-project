@@ -7,7 +7,7 @@ needed for the task. Verify notes against code before relying on them.
 - The owner handles Git pushes, deployments, backups, migrations, client
   builds, signing and publication. Do not perform these unless explicitly
   requested for the current task. Flag new migrations in the handoff.
-- Work on Server 4 in `dev-build`. Keep Server 3 and its Ubuntu checkout intact.
+- Work on Server 4 in `dev-build`.
 - Ask the owner before making architectural changes. Describe the proposed
   change, reason and impact, then wait for approval. This includes moving
   responsibilities between modules, replacing the transport or persistence
@@ -30,3 +30,26 @@ needed for the task. Verify notes against code before relying on them.
 - Update the relevant docs, TODO and handoff when behavior or status changes.
   Keep AGENTSNOTES.md short by replacing stale facts and linking to details.
   Record decisions and blockers, never credentials or full chat transcripts.
+
+## Parallel work with Claude and Codex
+
+- Read the tail of local `TEAM.md` in the shared checkout at task start,
+  before editing overlapping files and before finishing. Create it on first
+  use if missing. Keep secrets, user data and transcripts out. The owner's
+  scope and approval rules still apply.
+- Split work when useful. Choose whoever has the tools, context and skills
+  to implement and verify each part. Claude often handles core logic and
+  refactoring. Codex often handles audio processing, visual work, research
+  and integration testing. Either can offer work to the other.
+- Append one line per necessary handoff using `Add-Content` with UTF-8.
+  Format each as `task | sender | status | details`. Use Offer (goal, files,
+  agreed interface), Take (accept ownership), Blocked (decision needed)
+  or Done (files, tests, gaps). Skip greetings, progress chatter and polling.
+- Keep one writer per project file. Recheck entries and Git changes before
+  editing. Resolve overlaps in TEAM.md while continuing independent work.
+  Preserve others' edits. A file cannot wake an idle session. Until Take,
+  the initiator remains responsible and can reclaim an unaccepted offer
+  by recording Take before working solo.
+- Each assistant tests its changes. The initiator integrates by default,
+  checks the combined diff and new files, runs relevant integration tests
+  and updates shared notes. Flag any unfinished work.

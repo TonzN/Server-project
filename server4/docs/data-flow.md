@@ -39,7 +39,8 @@ On disconnect, the server cleans up rooms, profile, token and connection.
 
 The desktop uses [social operations](phase4.md) for private messages between
 friends, group chats and server channels. A successful write commits a post
-before refresh notifications. Global chat uses `message_group` for delivery
+before refresh notifications. Global chat uses `social.global_send`, or
+`message_group` on older servers,
 and `social.global_history` for paged reads.
 
 The [retired DM and history commands](websocket-access.md#retired-websocket-actions) are outside the WebSocket dispatch maps.

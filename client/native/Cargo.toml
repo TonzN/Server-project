@@ -1,0 +1,17 @@
+[package]
+name = "superapp-signal"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "superapp_signal"
+crate-type = ["cdylib"]
+
+[dependencies]
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", rev = "8e12b1526f34313ca1d5a59dcea355e47caecde8" }
+pyo3 = { version = "0.27.2", features = ["extension-module", "abi3-py310"] }
+rand = "0.9"
+futures = "0.3"
+serde_json = "1"
+base64 = "0.22"

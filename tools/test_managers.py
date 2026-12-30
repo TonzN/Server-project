@@ -167,6 +167,14 @@ class ManagerTests(unittest.TestCase):
                     database_task(dict(task, approved={}))
             self.assertEqual(remote.call_count, 2)
 
+    def test_deployment_sql(self) -> None:
+        """The deployment archive and the folder agree, without the tables for empty databases."""
+        import run_server
+        with zipfile.ZipFile(io.BytesIO(run_server.bundle(run_server.ROOT))) as archive:
+            source = api.sql_source(archive)
+        self.assertEqual(source["files"], project_sql(run_server.ROOT)["files"])
+        self.assertNotIn("000_users_messages.sql", source["files"])
+
     def test_panel_routes(self) -> None:
         """Route both entry points through checks and preserve each final decision."""
         from server_panel import Panel

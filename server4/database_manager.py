@@ -269,14 +269,14 @@ async def db_add_user_data(conn, username, value, data):
     
 @with_db_connection
 async def db_add_user_profile(conn, user_data):
-    """Add user profile to database. Connected by the pool manager.\n
+    """Add user profile to database, which assigns the ID and rejects taken names.\n
        user_data = array or list of user data\n
        conn: automatically handled by the pool manager\n
        This is used for single inserts"""
     try:
          return await conn.execute("INSERT INTO users "
-        "(username, password, id, permission_level, security_mode) "
-        "VALUES ($1, $2, $3, $4, $5)", *user_data)
+        "(username, password, permission_level, security_mode) "
+        "VALUES ($1, $2, $3, $4)", *user_data)
     except Exception as e:
         logger.warning("event=db_add_user_profile_failed error=%s", type(e).__name__)
         return None
@@ -290,8 +290,8 @@ async def db_add_multiple_user_profile(conn, user_data):
        This is used for bulk inserts"""
     try:
         return await conn.executemany("INSERT INTO users "
-        "(username, password, id, permission_level, security_mode) "
-        "VALUES ($1, $2, $3, $4, $5)", user_data)
+        "(username, password, permission_level, security_mode) "
+        "VALUES ($1, $2, $3, $4)", user_data)
     
     except Exception as e:
         logger.warning("event=db_add_multiple_user_profile_failed error=%s", type(e).__name__)
@@ -370,14 +370,11 @@ async def db_add_message(conn, data):
        sender = username of the sender\n
        recieve = username of the reciever\n
        message = message to add\n
-       conn: automatically handled by the pool manager"""
-    try:
-        return await conn.execute("INSERT INTO messages "
+       conn: automatically handled by the pool manager\n
+       Database errors reach the caller, which must not report the message as sent."""
+    return await conn.execute("INSERT INTO messages "
         "(sender, receiver, message) "
         "VALUES ($1, $2, $3)", *data)
-    except Exception as e:
-        logger.warning("event=db_add_message_failed error=%s", type(e).__name__)
-        return None
 
 @with_db_connection
 async def db_remove_message(conn, message_id):

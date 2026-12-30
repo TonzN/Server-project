@@ -64,14 +64,14 @@ database_user["permission_level"] = "admin"   # local mutation only
 | --- | --- |
 | `username` | Account identifier / lookup key |
 | `password` | Argon2 password hash |
-| `id` | Server-generated, zero-padded string identifier |
+| `id` | Unique string from PostgreSQL. A UUID since migration 009, a zero-padded number in older accounts |
 | `permission_level` | Role such as `basic` or `admin` |
 | `security_mode` | Stored account security mode |
 
 Read a user with `await db_get_user_profile("alice")`. Update one column
 with `await db_add_user_data("alice", "permission_level", "basic")`.
-Registration passes `security_mode` as the fifth insert value, defaulting to
-`normal`. The user counter advances only after a successful insert.
+Registration passes `security_mode` as the fourth insert value, defaulting to
+`normal`. PostgreSQL assigns `id` and rejects a username that already exists.
 
 ## 4. Active session: `_user_profiles` memory cache
 Key: `session_key` from the validated JWT, value:
@@ -140,7 +140,7 @@ already exists.
 
 ## 6. Direct messages
 
-Use `social` with `{"op":"send","user":"bob","body":"hello"}`. The server checks the friendship, stores the post and notifies connected clients after commit. Offline recipients can fetch messages when they reconnect.
+Use `social` with `op=send`, `user` and a [Signal envelope](../../docs/signal-dms.md) in `sealed`. The server checks the friendship and both device registrations, stores the post and notifies connected clients after commit. Offline recipients can fetch messages when they reconnect.
 
 ## 7. History
 

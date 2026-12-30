@@ -1,4 +1,6 @@
 """One-shot SSH helper. No database contents or credentials leave Ubuntu."""
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -31,8 +33,9 @@ def key(create: bool) -> bytes:
     return KEY.read_bytes()
 
 
-def verify(path: Path) -> None:
-    """Authenticate encrypted archives, then read the full PostgreSQL payload."""
+@contextmanager
+def opened(path: Path) -> Iterator:
+    """Authenticate and decrypt an archive into an unnamed file, ready for pg_restore on stdin."""
     with tempfile.TemporaryFile(dir=ROOT) as temp, path.open("rb") as source:
         archive = source
         if path.suffix == ".s4bak":
@@ -50,6 +53,13 @@ def verify(path: Path) -> None:
                 left -= len(block)
             temp.write(decrypt.finalize_with_tag(source.read(16)))
             archive = temp
+        archive.seek(0)
+        yield archive
+
+
+def verify(path: Path) -> None:
+    """Read the full PostgreSQL payload of an authenticated archive."""
+    with opened(path) as archive:
         for options in (["--list"], ["--file", "/dev/null"]):
             archive.seek(0)
             subprocess.run(["pg_restore", *options], stdin=archive, stdout=subprocess.DEVNULL,

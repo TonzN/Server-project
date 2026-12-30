@@ -2,7 +2,7 @@
 
 Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
 See the [panel gallery](README.md#server-4-control-panel) and [December update](blog/30-12-2026.md). Screenshots use synthetic data.
-2026-12-30: migrations 001–007 and grants applied after verified backup. Server 4 bundle e04b2283995673a1 and LiveKit 1.14.1 deployed. [Voice setup](ops/livekit/README.md) covers relay checks. Test two real devices before client release. Refresh client requirements. The local roster popup fix is covered by `AuthTests.test_sidebar`.
+Migrations 001–007 applied. **Pending 008_signal_dm.sql, 009_account_ids.sql and grants.** [Signal DM preview](docs/signal-dms.md) needs updated panel, Rust extension and two-device validation. No key recovery. [Voice setup](ops/livekit/README.md) covers relay checks. Device choice lives in client/voice_settings.py. Settings has a local speaker test and Reconnect muted. A two-person audible call and the packaged app remain unverified.
 Verified 0.2.3 update download, live WSS login and private account listing. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
@@ -22,7 +22,7 @@ New PyQt6 desktop app lives in [client/](client/README.md). Run from repo
 root with `python -m client`. Keep the old main checkout and EXE intact.
 Windows build: `python -m tools.build_client` writes a versioned EXE to dist/.
 Select affected desktop tests. For the right-hand member panel, start with `client.test_auth.AuthTests.test_sidebar` and `test_space_settings`.
-Minimum floor 0.2.4. Migrations 001–007 and private positions.key required.
+Minimum floor 0.2.4. Local source requires migrations 001–009 and private positions.key.
 See [WebSocket access review](server4/docs/websocket-access.md). Seven legacy DM, presence and history keys removed locally. File verification is local only. Update panel and backend together before publication. First mandatory release blocks source clients on that service.
 See [session and unread rules](server4/docs/session-and-unread.md). See [signed update workflow](client/README.md) before releasing.
 
@@ -44,7 +44,7 @@ See [session and unread rules](server4/docs/session-and-unread.md). See [signed 
   Grouped test output lives in tests/server4_report.py.
   See [Norwegian workflow guide](ARBEIDSFLYT.md) for manual checks.
 - `python run_server.py` tests, replaces ~/Server-project-dev/server4 and
-  starts server4.service via SSH. Stop it first in [the panel](server4/README.md#windows-control-panel). Preserve remote users.json and user_count. Server 4 uses
+  starts server4.service via SSH. Stop it first in [the panel](server4/README.md#windows-control-panel). Preserve remote users.json. Server 4 uses
   server4_dev and shares port 8765 with Server 3. Leave ~/Server-project intact.
   See [operations](server4/docs/drift.md).
 - Dispatch awaits results only when needed. get_id returns #id. Group history

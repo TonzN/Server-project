@@ -1,8 +1,32 @@
-"""Process-local, bounded admission control for the single WebSocket server."""
+"""Process-local, bounded admission control and pushes for the single WebSocket server."""
+from collections.abc import Iterable
 import hmac
 from ipaddress import ip_address
+import logging
 import secrets
 import time
+
+from websockets.asyncio.server import broadcast
+
+logger = logging.getLogger(__name__)
+BACKLOG = 2**23  # Twice the largest message the desktop accepts.
+
+
+def push(sockets: Iterable, message: bytes) -> None:
+    """Queue a message for every client without waiting for slow ones.
+
+    Broadcasting has no backpressure, so a client that stopped reading is
+    disconnected before its unsent data can grow without limit. Callers push
+    after saving, so a failed notification must never look like a failed save.
+    """
+    for socket in sockets:
+        try:
+            if socket.transport.get_write_buffer_size() > BACKLOG:
+                socket.transport.abort()
+            else:
+                broadcast([socket], message)
+        except Exception as error:
+            logger.warning("event=push_failed error=%s", type(error).__name__)
 
 
 class Traffic:

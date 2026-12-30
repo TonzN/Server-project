@@ -88,7 +88,7 @@ Stop the old process first in the control panel. Failed tests, an
 occupied listener or an active launcher lock prevent installation. On success
 the launcher replaces ~/Server-project-dev/server4, retaining the previous
 directory as server4.previous until the next install. Only remote users.json
-and config.json's user_count are carried over. Other remote edits are replaced.
+is carried over. Other remote edits are replaced.
 Only hosts without the unit require keeping the fallback SSH terminal open. If startup fails after installation, the new
 files remain installed and the previous version remains in server4.previous.
 
@@ -120,7 +120,7 @@ SERVER4_INTEGRATION=1 python tests/server4_report.py
 ```
 
 Tests start a disposable PostgreSQL cluster with a private Unix socket and
-TCP disabled. Synthetic users and messages use [the shared SQL fixture](../tools/server4_schema.sql). WebSocket
+TCP disabled. Synthetic users and messages use [the base tables](migrations/base/000_users_messages.sql) and all migrations. WebSocket
 clients connect over loopback on a random port. Tests redirect legacy file
 writes and remove the cluster afterwards. They do not validate the deployed
 schema or use the installed application's database. GitHub Actions runs the
@@ -130,7 +130,7 @@ Registration and login are required checks. A failure blocks installation.
 ## Direct startup
 
 Use a dedicated PostgreSQL database. For an empty database, apply the
-[base schema](../tools/server4_schema.sql) followed by
+[base schema](migrations/base/000_users_messages.sql) followed by
 [numbered migrations](migrations/) in order as the schema owner. Check
 `server4_migrations` before applying any migration to an existing database.
 The application role needs access to the base tables and the

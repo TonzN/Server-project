@@ -1,8 +1,6 @@
 import logging
 import asyncio
 
-from websockets.exceptions import ConnectionClosed
-
 from auth_context import authenticated, UserContext
 from data_contracts import (ChatPayload, MessageInsert, SessionProfile, build_chat,
                             build_history, build_response)
@@ -11,6 +9,7 @@ from database_manager import (db_add_message, db_find_user_profile, db_get_all_m
                               get_user)
 import group_manager as gm
 from group_manager import get_group
+from traffic import push
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +24,7 @@ logger = logging.getLogger(__name__)
 async def message_user(data, token, *, auth_user: UserContext):
     """Send a message to a user.
        \nThe data should be in the format: [username, message]
-       \n Only deliver and store when the recipient is active in the same room."""
+       \n Store first, then deliver, when the recipient is active in the same room."""
     """Returns a message indicating whether the message was sent successfully or not."""
     try:
         profile = auth_user.session
@@ -55,13 +54,13 @@ async def message_user(data, token, *, auth_user: UserContext):
             else:
                 return f"{recieving_username} is not in the room"
             
-            await recieving_client_socket.send(response.encode()) #to send other users messages you need their socket
-
             try:
                await logg_message(profile, recieving_username, msg)
             except Exception as e:
                 logger.warning("event=message_user_failed error=%s", type(e).__name__)
                 return "message_user->Did not log message"
+
+            await recieving_client_socket.send(response.encode()) #to send other users messages you need their socket
 
             return f"Sent message to {recieving_username}"
         else:
@@ -75,7 +74,21 @@ async def message_user(data, token, *, auth_user: UserContext):
         logger.warning("event=message_user_failed error=%s", type(e).__name__)
         return "message_user->Did not send message"
     
-#legacy code
+def push_group(group: gm.GroupChat, sender: str, msg: str) -> None:
+    """Deliver a stored message to the other members, dropping those who have disconnected."""
+    sockets = []
+    for user in tuple(group.users):
+        if user == sender:
+            continue
+        client_socket = get_user(user)
+        if client_socket is None or client_socket.close_code is not None:
+            group.remove_user(user)
+        else:
+            sockets.append(client_socket)
+    push(sockets, build_response(build_chat("[global]" + sender, msg), "chat", group_push=True).encode())
+
+
+#legacy code, replaced by social global_send in updated clients
 @authenticated(denied="message_group->invalid token")
 async def message_group(data, token, *, auth_user: UserContext):
     try:
@@ -86,21 +99,8 @@ async def message_group(data, token, *, auth_user: UserContext):
             room_id = profile["subscribed_room"]
             group = get_group(group)
             if group and room_id == group.name:
-                payload = build_chat("[global]" + profile["name"], msg)
-                response = build_response(payload, "chat", group_push=True).encode()
-                for user, member in tuple(group.users.items()):
-                    if user == profile["name"] or group.find_user(user) is not member:
-                        continue
-                    client_socket = get_user(user)
-                    if client_socket is None:
-                        group.remove_user(user)
-                        continue
-                    try:
-                        await client_socket.send(response)
-                    except ConnectionClosed:
-                        if group.find_user(user) is member:
-                            group.remove_user(user)
                 await logg_message(profile, group.name, msg)
+                push_group(group, profile["name"], msg)
                 logger.info("event=message_sent")
                 return f"Sent message to {group.name}"
             else:
@@ -165,7 +165,8 @@ async def pull_user_chat_history_to_user(data: list[str], token: str, *,
 
 
 async def logg_message(profile: SessionProfile, target_user: str, msg: str) -> None:
-    """After delivery, insert the existing sender, receiver and message values for DM or group."""
-    if profile and target_user and msg:
-        row = MessageInsert(sender=profile["name"], receiver=target_user, message=msg)
-        await db_add_message([row["sender"], row["receiver"], row["message"]])
+    """Before delivery, insert the sender, receiver and message. Raise if nothing was stored."""
+    if not (profile and target_user and msg):
+        raise ValueError("Incomplete message")
+    row = MessageInsert(sender=profile["name"], receiver=target_user, message=msg)
+    await db_add_message([row["sender"], row["receiver"], row["message"]])

@@ -7,7 +7,6 @@
     "client_cmds": {
         "create_client": true
     },
-    "user_count": 9,
     "function_keys": {
         "social": "social",
         "veus": "verify_user",

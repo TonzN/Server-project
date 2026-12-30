@@ -22,8 +22,6 @@ def install(stage: Path, target: Path) -> None:
             except OSError as error:
                 raise SystemExit(f"Cannot install while port is unavailable. Stop Server 4 first. {error}")
 
-    config["user_count"] = current["user_count"]
-    (source / "config.json").write_text(json.dumps(config, indent=4))
     if (target / "users.json").is_file():
         shutil.copy2(target / "users.json", source / "users.json")
     backup = target.with_name("server4.previous")

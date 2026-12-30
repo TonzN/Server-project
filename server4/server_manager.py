@@ -13,13 +13,13 @@ import websockets
 
 import datapacket_manager as dp
 import server_utils as utils
-from data_contracts import DatabaseUser, build_session_profile, build_response, user_insert_values
+from data_contracts import build_session_profile, build_response
 from database_manager import (add_profile, add_user, db_add_user_profile, db_get_user_profile,
                               get_session_socket, get_user, remove_connection_profiles, remove_user, remove_profile, server_pool)
 from group_manager import add_room_invite, disconnect_member
 from loads import config, runtime_settings
 from message_manager import message_group
-from request_manager import join_group_chat, kill_server, leave_group_chat, ping, update_users_count
+from request_manager import join_group_chat, kill_server, leave_group_chat, ping
 from security_manager import change_persmission_level, get_permission_level, verify_user
 from server_utils import get_id, get_user_profile
 from social_manager import social
@@ -326,19 +326,10 @@ async def create_user(user_data, token): #userdata must be sent from the client 
     if utils.validate_token(token):
         user = await db_get_user_profile(username)
         if not user: #checks if user is registered, if not registered create user
-            """User data that has to be included when created, dont remove any of it but you can add"""
-            profile: DatabaseUser = {
-                "username": username,
-                "password": hashed_password,
-                "id": utils.gen_user_id(),
-                "permission_level": "basic",
-                "security_mode": "normal",
-            }
-            insert_result = await db_add_user_profile(user_insert_values(profile))
+            insert_result = await db_add_user_profile([username, hashed_password, "basic", "normal"])
             if not insert_result:
                 logger.warning("event=registration_failed")
                 return False
-            update_users_count() #this updates user count to make sure next generated id is unique
             logger.info("event=registration_created")
             return 1
         else:

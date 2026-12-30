@@ -30,17 +30,16 @@ def bundle(root: Path) -> bytes:
                 if "__pycache__" not in path.parts and not path.is_symlink():
                     archive.write(path, path.relative_to(root))
         archive.write(root / "server4/config.json", "server4/config.json")
-        for module in ("__init__", "contracts", "transport", "state"):
+        for module in ("__init__", "contracts", "transport", "state", "secure_dm"):
             path = root / "client" / (module + ".py")
             archive.write(path, path.relative_to(root))
-        for path in (root / "server4/migrations").glob("*.sql"):
+        for path in (root / "server4/migrations").rglob("*.sql"):
             archive.write(path, path.relative_to(root))
         archive.write(root / "run_server.py", "run_server.py")
         archive.write(root / "tools/panel_probe.py", "tools/panel_probe.py")
         archive.write(root / "tools/panel_ssh.py", "tools/panel_ssh.py")
         archive.write(root / "tools/prepare.py", "tools/prepare.py")
         archive.write(root / "tools/infisical_setup.py", "tools/infisical_setup.py")
-        archive.write(root / "tools/server4_schema.sql", "tools/server4_schema.sql")
         archive.write(root / "tools/social_grants.sql", "tools/social_grants.sql")
     return buffer.getvalue()
 

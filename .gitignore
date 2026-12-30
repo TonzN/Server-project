@@ -22,3 +22,5 @@ server4/users.json
 .logs/
 /build/
 /dist/
+/client/native/target/
+/TEAM.md

@@ -36,7 +36,7 @@ class LaunchTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(run_server.bundle(run_server.ROOT))) as archive:
             self.assertIn("server4/server_manager.py", archive.namelist())
             self.assertIn("tests/test_integration.py", archive.namelist())
-            self.assertIn("tools/server4_schema.sql", archive.namelist())
+            self.assertIn("server4/migrations/base/000_users_messages.sql", archive.namelist())
             self.assertNotIn("server4/users.json", archive.namelist())
             self.assertFalse(any(".env" in name or ".venv" in name for name in archive.namelist()))
 
@@ -66,7 +66,7 @@ class LaunchTests(unittest.TestCase):
             stage = root / "tmp"
             for directory in (stage / "server4", root / "server4"):
                 directory.mkdir(parents=True)
-                (directory / "config.json").write_text(json.dumps(dict(HOST="127.0.0.1", PORT=0, user_count=1)))
+                (directory / "config.json").write_text(json.dumps(dict(HOST="127.0.0.1", PORT=0)))
             (root / "server4/old.py").touch()
             schema.return_value = False
             self.assertEqual(prepare.deploy(stage), 42)
@@ -83,7 +83,7 @@ class LaunchTests(unittest.TestCase):
             target, stage = root / "server4", root / "stage"
             for path, count in [(target, 42), (stage / "server4", 1)]:
                 path.mkdir(parents=True)
-                config = dict(HOST="127.0.0.1", PORT=0, user_count=count, other=count)
+                config = dict(HOST="127.0.0.1", PORT=0, other=count)
                 (path / "config.json").write_text(json.dumps(config))
             (target / "users.json").write_text('{"fixture": true}')
             (target / "old.py").touch()
@@ -94,4 +94,4 @@ class LaunchTests(unittest.TestCase):
             self.assertTrue((root / "server4.previous/old.py").exists())
             self.assertEqual(json.loads((target / "users.json").read_text()), {"fixture": True})
             saved = json.loads((target / "config.json").read_text())
-            self.assertEqual((saved["user_count"], saved["other"]), (42, 1))
+            self.assertEqual(saved["other"], 1)

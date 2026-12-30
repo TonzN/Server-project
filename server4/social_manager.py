@@ -1,5 +1,4 @@
 """Persistent friend, invitation and chat actions. Only social clients receive refresh hints."""
-import asyncio
 import base64
 import logging
 import hmac
@@ -14,7 +13,10 @@ import voice_manager as voice
 
 from data_contracts import build_response
 from database_manager import get_all_online_users, get_user, server_pool
+from group_manager import get_group
+from message_manager import push_group
 from server_utils import get_user_profile
+from traffic import push
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +110,7 @@ async def snapshot(db: asyncpg.Connection, uid: str) -> dict:
     avatars = await db.fetch(VISIBLE_ACCOUNTS + """
         SELECT u.username, p.revision FROM visible JOIN profile_images p USING(account)
         JOIN users u ON u.id=p.account WHERE p.image IS NOT NULL""", uid)
-    return dict(avatars=dict(avatars), unread=counts, links=[dict(name=r["name"], accepted=r["accepted"], outgoing=r["outgoing"],
+    return dict(signal_dm=1, global_send=1, avatars=dict(avatars), unread=counts, links=[dict(name=r["name"], accepted=r["accepted"], outgoing=r["outgoing"],
                                           online=r["accepted"] and get_user(r["name"]) is not None)
                        for r in links], invites=[dict(r) for r in invites], spaces=list(by_id.values()))
 
@@ -213,13 +215,54 @@ async def manage(db: asyncpg.Connection, uid: str, op: str, data: dict) -> set[s
     return notify
 
 
+def public_bundle(data: dict) -> str:
+    """Accept only public libsignal fields. Clients verify the signatures."""
+    bundle = data.get("bundle")
+    lengths = {"identity": 33, "signed": 33, "signature": 64, "kyber": 1569, "kyber_signature": 64}
+    require(isinstance(bundle, dict) and set(bundle) == set(lengths) | {"registration"}, "invalid_data")
+    require(type(bundle["registration"]) is int and 1 <= bundle["registration"] <= 16380, "invalid_data")
+    for key, size in lengths.items():
+        value = bundle[key]
+        require(isinstance(value, str) and len(value) <= 2100, "invalid_data")
+        try:
+            raw = base64.b64decode(value, validate=True)
+        except ValueError:
+            raise Denied("invalid_data") from None
+        require(len(raw) == size and base64.b64encode(raw).decode() == value, "invalid_data")
+    return json.dumps(bundle, sort_keys=True, separators=(",", ":"))
+
+
+async def publish_device(db: asyncpg.Connection, uid: str, data: dict) -> None:
+    """Pin one public bundle per account. Never silently replace a lost identity."""
+    bundle = public_bundle(data)
+    await db.execute("INSERT INTO signal_devices VALUES($1,$2) ON CONFLICT DO NOTHING", uid, bundle)
+    saved = await db.fetchval("SELECT bundle FROM signal_devices WHERE account=$1", uid)
+    require(saved == bundle, "device_changed")
+
+
+async def sealed_body(db: asyncpg.Connection, uid: str, peer: str, data: dict) -> str:
+    """Require enrolled endpoints and bounded Signal envelopes for private writes."""
+    wire = data.get("sealed")
+    require("body" not in data and isinstance(wire, str), "encryption_required")
+    require(3 < len(wire) <= 44000 and wire[:2] in ("2.", "3."), "invalid_data")
+    try:
+        raw = base64.b64decode(wire[2:], validate=True)
+    except ValueError:
+        raise Denied("invalid_data") from None
+    require(len(raw) >= 32 and base64.b64encode(raw).decode() == wire[2:], "invalid_data")
+    require(await db.fetchval("SELECT count(*) FROM signal_devices WHERE account IN ($1,$2)", uid, peer) == 2,
+            "device_missing")
+    return wire
+
+
 async def change_message(db: asyncpg.Connection, uid: str, op: str, data: dict,
                          cid: int | None = None, peer: str | None = None) -> dict:
     """Mutate one owned row. Deletion and its encrypted audit entry commit together."""
     public = cid is None and peer is None
     mid = number(data, "id", 2147483647 if public else 2**63-1)
     deleted = op == "delete"
-    text = "" if deleted else field(data, "body", 4000)
+    sealed = await sealed_body(db, uid, peer, data) if peer and not deleted else None
+    text = "" if deleted or peer else field(data, "body", 4000)
     if public:
         changed = await db.fetchval("""
             UPDATE messages SET message=$1, deleted=$2, edited=NOT $2
@@ -230,9 +273,9 @@ async def change_message(db: asyncpg.Connection, uid: str, op: str, data: dict,
             RETURNING message_id""", text, deleted, mid, uid)
     else:
         changed = await db.fetchval("""
-            UPDATE posts SET body=$1, deleted=$2, edited=NOT $2
+            UPDATE posts SET body=$1, deleted=$2, edited=NOT $2, sealed=$7
             WHERE id=$3 AND author=$4 AND NOT deleted AND (channel=$5 OR peer=$6)
-            RETURNING id""", text, deleted, mid, uid, cid, peer)
+            RETURNING id""", text, deleted, mid, uid, cid, peer, sealed)
     require(changed)
     if deleted:
         key = hmac.digest(read_positions.master(), b"deletion-audit/v1", "sha256")
@@ -257,6 +300,11 @@ async def chat(db: asyncpg.Connection, uid: str, op: str, data: dict) -> tuple[d
         peer = await target(db, data, uid)
         require(await db.fetchval("""SELECT true FROM friendships WHERE accepted AND
             ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) FOR SHARE""", uid, peer))
+    if op == "signal_bundle":
+        require(peer is not None, "invalid_data")
+        bundle = await db.fetchval("SELECT bundle FROM signal_devices WHERE account=$1", peer)
+        require(bundle, "device_missing")
+        return {"bundle": json.loads(bundle)}, set()
     if op == "mark_read":
         mid = number(data, "id", 2**63-1)
         require(await db.fetchval("""SELECT true FROM posts WHERE id=$1 AND
@@ -270,15 +318,16 @@ async def chat(db: asyncpg.Connection, uid: str, op: str, data: dict) -> tuple[d
             "SELECT account FROM memberships WHERE space=$1", sid)}
         return result, recipients
     if op == "send":
+        sealed = await sealed_body(db, uid, peer, data) if peer else None
         mid = await db.fetchval("""
-            INSERT INTO posts(channel,peer,author,body) VALUES($1,$2,$3,$4) RETURNING id""",
-                                cid, peer, uid, field(data, "body", 4000))
+            INSERT INTO posts(channel,peer,author,body,sealed) VALUES($1,$2,$3,$4,$5) RETURNING id""",
+                                cid, peer, uid, "" if peer else field(data, "body", 4000), sealed)
         recipients = {peer} if peer else {r[0] for r in await db.fetch(
             "SELECT account FROM memberships WHERE space=$1", sid)}
         return {"id": mid}, recipients
     before = number(data, "before", 2**63-1) if "before" in data else 2**63-1
     rows = await db.fetch("""
-        SELECT p.id, u.username AS author, p.body, p.sent, p.edited, p.deleted FROM posts p JOIN users u ON u.id=p.author
+        SELECT p.id, u.username AS author, p.body, p.sealed, p.sent, p.edited, p.deleted FROM posts p JOIN users u ON u.id=p.author
         WHERE NOT p.deleted AND p.id<$1 AND (p.channel=$2 OR (p.author=$3 AND p.peer=$4) OR
                             (p.author=$4 AND p.peer=$3)) ORDER BY p.id DESC LIMIT 51""",
                           before, cid, uid, peer)
@@ -291,6 +340,9 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
     op = field(data, "op")
     if op == "sync":
         return await snapshot(db, uid), set()
+    if op == "signal_publish":
+        await publish_device(db, uid, data)
+        return {}, set()
     if op == "set_avatar":
         require(set(data) == {"op", "icon"}, "invalid_data")
         await db.execute("""
@@ -324,6 +376,13 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
     if op in ("edit", "delete") and data.get("global") is True:
         require("channel" not in data and "user" not in data, "invalid_data")
         return await change_message(db, uid, op, data), set()
+    if op == "global_send":
+        require(set(data) == {"op", "body"}, "invalid_data")
+        mid = await db.fetchval("""
+            INSERT INTO messages(sender,receiver,message) SELECT username,'global',$2 FROM users
+            WHERE id=$1 RETURNING message_id""", uid, field(data, "body", 4000))
+        require(mid)
+        return {"id": mid}, set()
     if op == "global_history":
         before = number(data, "before", 2**63-1) if "before" in data else 2**63-1
         rows = await db.fetch("""
@@ -337,19 +396,15 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
         other = await target(db, data, uid)
         await friendship(db, op, uid, other)
         return {}, {other}
-    if op in ("history", "send", "mark_read", "edit", "delete"):
+    if op in ("signal_bundle", "history", "send", "mark_read", "edit", "delete"):
         return await chat(db, uid, op, data)
     return {}, await manage(db, uid, op, data)
 
 
-async def refresh(name: str, hint: dict | None = None) -> None:
+def refresh(names: list[str], hint: dict | None = None) -> None:
     """Send a content-free invalidation only to opted-in clients."""
-    socket = get_user(name)
-    if socket and getattr(socket, "social_enabled", False):
-        try:
-            await asyncio.wait_for(socket.send(build_response(hint or {"event": "refresh"}, "social_event").encode()), 2)
-        except Exception:
-            logger.info("event=refresh_unavailable")
+    sockets = [socket for name in names if getattr(socket := get_user(name), "social_enabled", False)]
+    push(sockets, build_response(hint or {"event": "refresh"}, "social_event").encode())
 
 
 async def voice_action(db: asyncpg.Connection, profile: dict, data: dict) -> tuple[dict, set]:
@@ -385,7 +440,7 @@ async def social(data: Any, token: str | None) -> dict:
     try:
         require(isinstance(data, dict), "invalid_data")
         data = dict(data, op=field(data, "op"))
-        if data.get("op") == "global_history" or data.get("global") is True:
+        if data["op"] in ("global_history", "global_send") or data.get("global") is True:
             require(profile.get("subscribed_room") == "global")
         uid = profile["id"]
         async with server_pool.get_pool("main_pool").acquire() as db:
@@ -408,9 +463,12 @@ async def social(data: Any, token: str | None) -> dict:
             hint = dict(result, event="changed")
             if result["public"]:
                 targets = [name for name in get_all_online_users() if name != profile["name"]]
+        elif data["op"] == "global_send":
+            logger.info("event=message_sent")
+            push_group(get_group("global"), profile["name"], field(data, "body", 4000))
         elif data.get("op") == "send":
             logger.info("event=message_sent")
-        await asyncio.gather(*(refresh(name, hint) for name in targets))
+        refresh(targets, hint)
         return {"ok": True, "result": result}
     except Denied as exc:
         return {"ok": False, "error": str(exc)}

@@ -2,6 +2,9 @@
 
 ## Next development tasks
 
+- [x] Local [Signal DM preview](docs/signal-dms.md) with Rust/PyO3, protected Windows storage and safety numbers.
+- [ ] Before rollout, review licensing, prekey rotation, one-time prekeys, recovery and security. Test packaged clients on two PCs. Apply migrations 008 and 009 with grants after verified backup. Rebuild the panel first.
+
 - [x] Review Server 4 WebSocket authorization and add regression tests for denied actions.
 - [x] Prepare automatic release-file checks for the first mandatory release.
 - [ ] Owner rollout with updated panel and server. Test a packaged Windows login and verify release activation before inviting testers.
@@ -13,6 +16,7 @@
 - [x] Add configurable signed minimum and post-publication activation for new logins.
 - [x] Add server voice channels and muted audio controls with an eight-person limit.
 - [x] Verified backup, migration 007, grants, Server 4 deployment and [LiveKit with TURN](ops/livekit/README.md). Synthetic audio passed with normal ICE and forced relay.
+- [x] Select input and output devices and avoid the default communications device.
 - [ ] Test real microphones on separate networks and the packaged client. Owner publishes and checks the login minimum.
 
 - [x] Document the system paths and [control panel gallery](README.md#server-4-control-panel) with synthetic data.
@@ -20,7 +24,9 @@
 - [x] Add selective local commits, diff previews and separate reviewed dev-build pushes.
 
 - [x] Add encrypted backup creation, verification and GitHub publication with migration review.
-- [ ] Arrange off-host backups and separate key recovery. Rehearse restoration in isolation.
+- [ ] Arrange off-host backups and separate key recovery.
+- [x] Rehearse a failed migration and archive restoration on isolated fixtures.
+- [ ] Rehearse restoring a real server4_dev archive and signing in against it.
 
 - [x] Add tested SSH deployment, account roles, bans and session termination.
 - [x] Move message controls to a context menu and hide deleted posts.
@@ -53,7 +59,12 @@
 - [x] Persist security_mode and use the receiving WebSocket for set_user.
       Registration and login are mandatory regression tests.
 - [x] Test group-to-DM transitions, history ordering and send failures.
-- [ ] Confirm offline message behavior before changing when messages are logged.
+- [x] Store global messages before delivery and report database failures to the sender.
+- [x] Push without waiting for slow clients.
+- [x] Assign account IDs and enforce unique usernames in PostgreSQL (migration 009, not applied).
+- [x] Return structured replies for global sending. Login, join and ping keep their string replies.
+- [ ] Remove message_group once the minimum client version supports global_send.
+- [ ] Confirm offline message behavior for the retired DM handler.
 
 ## Before any production use
 
@@ -68,5 +79,5 @@
 - [x] Confirm external TLS and real-client routing via /ws on 2026-12-29.
 - [x] Owner confirmed the Windows release works with Server 4 on 2026-12-29.
       The automated PyQt test ran from source.
-- [ ] Automate future migrations, enforce unique usernames and plan admin bootstrap and restore drills.
+- [ ] Automate future migrations and plan admin bootstrap and restore drills.
 - [ ] Agree on limits, load targets, monitoring and release automation before rollout.

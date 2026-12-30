@@ -75,12 +75,6 @@ class RoomJoined(TypedDict):
     room_id: str
 
 
-def user_insert_values(user: DatabaseUser) -> list[str]:
-    """Return users INSERT parameters in the existing SQL column order."""
-    return [user["username"], user["password"], user["id"],
-            user["permission_level"], user["security_mode"]]
-
-
 def build_chat(user: str, message: str | list[dict[str, Any]]) -> ChatPayload:
     """Construct the inner payload shared by push and history responses."""
     return {"user": user, "message": message, "signal": "chat"}

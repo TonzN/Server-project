@@ -8,11 +8,13 @@ import tempfile
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server4"))
 
 import server_manager as server
+import traffic
+import websockets
 import database_manager as db
 import message_manager as messages
 import group_manager as groups
@@ -218,17 +220,15 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                     await server.client_recieve_handler(socket, asyncio.get_running_loop(), 1, Mock(check=Mock(return_value="")))
                 self.assertIs(handler.await_args.args[0]["socket"], socket)
 
-    async def test_failed_registration_keeps_counter(self) -> None:
-        """Do not advance the account counter when PostgreSQL refuses an insert."""
+    async def test_failed_registration(self) -> None:
+        """Deny registration when PostgreSQL refuses an insert, and never choose the ID."""
         with patch.object(server.utils, "hash_password", return_value="dummy"), \
              patch.object(server.utils, "validate_token", return_value=True), \
              patch.object(server, "db_get_user_profile", return_value=None), \
-             patch.object(server, "db_add_user_profile", return_value=None) as insert, \
-             patch.object(server, "update_users_count") as increment:
+             patch.object(server, "db_add_user_profile", return_value=None) as insert:
             result = await server.create_user({"username": "ada", "password": "fixture"}, "token")
         self.assertIs(result, False)
-        increment.assert_not_called()
-        self.assertEqual(insert.await_args.args[0][-1], "normal")
+        insert.assert_awaited_once_with(["ada", "dummy", "basic", "normal"])
 
     async def test_ping_through_dispatch(self) -> None:
         socket = AsyncMock()
@@ -297,21 +297,24 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
         group = groups.GroupChat("global")
         for name in ("gone", "ada", "bob"):
             group.add_user({"name": name})
-        receiver = AsyncMock()
+        receiver = Mock(close_code=None)
         session = {"name": "ada", "subscribed_room": "global"}
         with patch.dict(groups._groups, {"global": group}), \
              patch.dict(db._online_users, {"bob": receiver}, clear=True), \
              patch("auth_context.get_user_profile", return_value=session), \
+             patch.object(messages, "push") as push, \
              patch.object(messages, "db_add_message") as insert:
             result = await messages.message_group(["global", "hello"], "token")
         self.assertEqual(result, "Sent message to global")
         self.assertNotIn("gone", group.users)
-        receiver.send.assert_awaited_once()
-        self.assertEqual(json.loads(receiver.send.await_args.args[0])["signals"], "chat")
+        push.assert_called_once()
+        sockets, packet = push.call_args.args
+        self.assertEqual(sockets, [receiver])
+        self.assertEqual(json.loads(packet)["signals"], "chat")
         insert.assert_awaited_once_with(["ada", "global", "hello"])
 
     async def test_dm_send_failure(self) -> None:
-        """A failed DM send must not write history."""
+        """A failed DM push keeps the stored row and is never reported as sent."""
         receiver = AsyncMock()
         receiver.send.side_effect = asyncio.TimeoutError()
         session = {"name": "ada", "subscribed_room": "dm"}
@@ -324,7 +327,101 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
                 result = await messages.message_user(["bob", "hello"], "token")
             self.assertIn("event=dm_timeout", logs.output[0])
         self.assertEqual(result, "message_user->Did not send message")
-        insert.assert_not_awaited()
+        insert.assert_awaited_once_with(["ada", "bob", "hello"])
+
+    async def test_database_failure(self) -> None:
+        """A failed or incomplete insert is never acknowledged, and nobody receives the message."""
+        connection = Mock(execute=AsyncMock(side_effect=OSError))
+        pool = MagicMock()
+        pool.acquire.return_value.__aenter__.return_value = connection
+        group = groups.GroupChat("global")
+        for name in ("ada", "bob"):
+            group.add_user({"name": name})
+        room = {"users": ["ada", "bob"], "active_users": {"ada", "bob"}}
+        receiver = AsyncMock()
+        session = {"name": "ada"}
+        cases = ((messages.message_group, "global", "message_group->Did not send message"),
+                 (messages.message_user, "bob", "message_user->Did not log message"))
+        with patch.dict(groups._groups, {"global": group}), patch.dict(groups._rooms, {"dm": room}), \
+             patch.dict(db._online_users, {"bob": receiver}, clear=True), \
+             patch.object(db, "server_pool", Mock(get_pool=Mock(return_value=pool))), \
+             patch.object(messages, "push") as push, \
+             patch("auth_context.get_user_profile", return_value=session):
+            with self.assertLogs("database_manager", level="WARNING"), self.assertRaises(OSError):
+                await db.db_add_message(["ada", "global", "hello"])
+            for handler, target, error in cases:
+                for text in ("hello", ""):
+                    with self.subTest(target=target, text=text), self.assertLogs(level="WARNING"):
+                        session["subscribed_room"] = "global" if target == "global" else "dm"
+                        self.assertEqual(await handler([target, text], "token"), error)
+        receiver.send.assert_not_awaited()
+        push.assert_not_called()
+
+    async def test_group_push_order(self) -> None:
+        """Store before the push, and leave closed sockets out."""
+        group = groups.GroupChat("global")
+        for name in ("ada", "bad", "bob"):
+            group.add_user({"name": name})
+        steps = []
+        bad, good = Mock(close_code=1006), Mock(close_code=None)
+        with patch.dict(groups._groups, {"global": group}), \
+             patch.dict(db._online_users, {"bad": bad, "bob": good}, clear=True), \
+             patch("auth_context.get_user_profile", return_value={"name": "ada", "subscribed_room": "global"}), \
+             patch.object(messages, "push", side_effect=lambda sockets, packet: steps.append(sockets)), \
+             patch.object(messages, "db_add_message", side_effect=lambda row: steps.append("store")):
+            self.assertEqual(await messages.message_group(["global", "hello"], "token"), "Sent message to global")
+        self.assertEqual(steps, ["store", [good]])
+        self.assertEqual(set(group.users), {"ada", "bob"})
+
+    async def test_push_failure(self) -> None:
+        """A notification error after saving still counts as sent, and the rest are notified."""
+        group = groups.GroupChat("global")
+        for name in ("ada", "bad", "bob"):
+            group.add_user({"name": name})
+        bad, good = (Mock(close_code=None) for _ in range(2))
+        for socket in (bad, good):
+            socket.transport.get_write_buffer_size.return_value = 0
+        delivered = []
+
+        def send(sockets: list, packet: bytes) -> None:
+            if sockets == [bad]:
+                raise OSError
+            delivered.extend(sockets)
+
+        with patch.dict(groups._groups, {"global": group}), \
+             patch.dict(db._online_users, {"bad": bad, "bob": good}, clear=True), \
+             patch("auth_context.get_user_profile", return_value={"name": "ada", "subscribed_room": "global"}), \
+             patch.object(messages, "db_add_message") as insert, patch.object(traffic, "broadcast", send), \
+             self.assertLogs("traffic", level="WARNING"):
+            self.assertEqual(await messages.message_group(["global", "hello"], "token"), "Sent message to global")
+        insert.assert_awaited_once()
+        self.assertEqual(delivered, [good])
+
+    async def test_slow_client(self) -> None:
+        """A client that stops reading delays nobody, and a full backlog disconnects only that client."""
+        sockets = []
+
+        async def handler(ws: object) -> None:
+            sockets.append(ws)
+            await ws.wait_closed()
+
+        async with websockets.serve(handler, "127.0.0.1", 0) as listener:
+            url = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}"
+            async with websockets.connect(url, close_timeout=0.2) as slow, websockets.connect(url) as fast:
+                slow.transport.pause_reading()
+                while len(sockets) < 2:
+                    await asyncio.sleep(0.01)
+                packet = b"x" * 2**18
+                for _ in range(20):
+                    traffic.push(sockets, packet)
+                    self.assertEqual(await asyncio.wait_for(fast.recv(), 2), packet)
+                stuck = next(ws for ws in sockets if ws.remote_address == slow.local_address)
+                # Windows loopback accepts unlimited data, so report a full buffer instead.
+                with patch.object(stuck.transport, "get_write_buffer_size", return_value=traffic.BACKLOG + 1):
+                    traffic.push(sockets, packet)
+                self.assertEqual(await asyncio.wait_for(fast.recv(), 2), packet)
+                await asyncio.wait_for(stuck.wait_closed(), 2)
+                self.assertEqual([ws.close_code for ws in sockets if ws is not stuck], [None])
 
     async def test_cleanup_before_close_failure(self) -> None:
         """A failed socket close cannot strand a session, group, invite or empty DM."""

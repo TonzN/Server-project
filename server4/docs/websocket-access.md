@@ -21,12 +21,13 @@ The two async dispatch maps must agree with `function_keys`. The receiver handle
 | renew_token, ping | Current session only. Rotation invalidates the previous credential. |
 | get_id, get_permission_level | Current account only. |
 | change_permission_level, kill_server | Legacy keys always deny, including for application admins. |
-| join_group_chat, leave_group_chat, message_group | In-memory group membership and subscription. The desktop uses these for global chat. |
+| join_group_chat, leave_group_chat, message_group | In-memory group membership and subscription. The desktop joins and leaves global chat with these. `message_group` remains for clients without `social.global_send`. |
 | social | Rechecks socket ownership and uses the authenticated account for database operations. See below. |
 
 ## Social operations
 
 - sync, set_avatar and get_avatars use the session identity and visibility rules. get_icon requires membership.
+- signal_publish pins the authenticated account's public bundle. signal_bundle checks friendship. New DM writes require both devices and a [Signal envelope](../../docs/signal-dms.md).
 - request, accept, reject, cancel and unfriend use the account pair, request direction and current relationship.
 - create assigns the owner. join and decline consume a personal invitation. leave excludes the owner.
 - rename_space, set_icon, promote and demote require ownership. invite, revoke, remove, channel, rename_channel and voice_create require elevated membership, with target-role and space-type restrictions.

@@ -49,6 +49,9 @@ Arkivene ligger i `~/.local/state/server4/backups` på Ubuntu. Første backup
 oppretter `~/.config/server4/backup.key`. Ta også vare på `positions.key` for
 leseposisjoner, sperringer og revisjonslogg. Oppbevar nøklene separat fra kopiene,
 utenfor Git og VPS-en. En filsjekk erstatter ikke en gjenopprettingstest.
+`tools.test_panel_database` stopper en migrering halvveis, sletter radene og
+gjenoppretter arkivet i en ny database på en isolert Linux-klynge. Panelet har
+ingen egen knapp for gjenoppretting av `server4_dev`.
 
 ## Databaseoppdateringer
 
@@ -172,7 +175,7 @@ Testene starter en egen PostgreSQL-instans og kobler testklienter til en
 midlertidig WebSocket-server på en ledig lokal port på Ubuntu. De prøver
 blant annet registrering, feil passord, innlogging, ping, direktemeldinger,
 gruppechat og lagring. Testkontoene og databasen fjernes etter kjøringen.
-Testene bruker tabellene i [server4_schema.sql](tools/server4_schema.sql). De sjekker ikke den faktiske
+Testene bruker tabellene i [grunnskjemaet](server4/migrations/base/000_users_messages.sql) og alle migreringene. De sjekker ikke den faktiske
 databasen eller klientappen din.
 
 ### Slik leser du rapporten
@@ -261,8 +264,7 @@ vanlige utloggingsrutinen aldri ble kjørt.
 ### Hva erstattes ved oppstart?
 
 Når testene består og porten er ledig, erstattes `~/Server-project-dev/server4`
-på Ubuntu med den testede koden. Serveren beholder eventuell gammel `users.json` og
-`user_count` fra konfigurasjonen. Andre endringer du gjør direkte i den
+på Ubuntu med den testede koden. Serveren beholder eventuell gammel `users.json`. Andre endringer du gjør direkte i den
 mappen kan gå tapt. Forrige mappe ligger i `server4.previous` frem til neste
 installasjon. Dette er ingen sikkerhetskopi av PostgreSQL.
 

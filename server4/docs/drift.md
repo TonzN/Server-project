@@ -40,7 +40,7 @@ meldingsrekkefølge. Testkontoen og begge meldingene ble fjernet etterpå.
 
 `python run_server.py` tester og starter den lokale versjonen på Ubuntu.
 Den nye versjonen bruker databasen `server4_dev` med rollen `server4_app`.
-Databasen er opprettet tom fra [SQL-filen](../../tools/server4_schema.sql).
+Databasen er opprettet tom fra [SQL-filen](../migrations/base/000_users_messages.sql).
 Den inneholder ingen kopier av eksisterende kontoer eller meldinger.
 Den første registrerte brukeren får rollen basic. Ingen får admin automatisk.
 Kjør bare SQL-filen ved opprettelse av en tom database.

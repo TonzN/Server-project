@@ -1,4 +1,6 @@
--- Run as schema owner after migrations 001 through 007 on server4_dev.
+-- Run as schema owner after migrations 001 through 009 on server4_dev.
+GRANT SELECT, INSERT ON signal_devices TO server4_app;
+GRANT UPDATE (sealed) ON posts TO server4_app;
 GRANT SELECT, INSERT ON voice_channels TO server4_app;
 GRANT SELECT, INSERT, UPDATE ON profile_images TO server4_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON friendships, memberships TO server4_app;

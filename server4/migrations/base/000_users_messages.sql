@@ -1,5 +1,5 @@
--- Empty Server 4 tables matching the deployed column definitions.
--- Use only in an empty database. No users, messages or privileges are copied.
+-- Starting tables for an empty database, before migrations 001 and later.
+-- Matches server4_dev before migration 001 and is never applied to an existing database. No users, messages or privileges are copied.
 CREATE TABLE public.users (
     username varchar(200),
     password text,

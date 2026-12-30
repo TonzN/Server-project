@@ -45,7 +45,7 @@ In **0.2.4**, right-click your own message to edit, copy or delete it. A preview
 
 The PyQt6 client talks to a Python WebSocket service over TLS. PostgreSQL stores friendships, invitations, memberships and messages. The service keeps active connections in memory. A **server** in the interface is a private community hosted by that service.
 
-Login replaces the short-lived connection token with a session token bound to that socket. The client renews it before expiry for up to 24 hours. Server 4 limits requests per account and applies a higher shared limit per IP. Read positions are encrypted at rest. The service can read message text, so chats do not have end-to-end encryption.
+Login replaces the short-lived connection token with a session token bound to that socket. The client renews it before expiry for up to 24 hours. Server 4 limits requests per account and applies a higher shared limit per IP. Read positions are encrypted at rest. The [Signal DM preview](docs/signal-dms.md) in development protects new one-to-one messages on Windows. Older releases, group chats, channels and global chat remain server-readable.
 
 [**Read the system guide**](docs/architecture.md) for diagrams, the login sequence, a complete message trace, permission checks, database tables and the update process.
 

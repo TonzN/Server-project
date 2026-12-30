@@ -17,6 +17,7 @@ class Worker(QThread):
         super().__init__()
         self.credentials = (url, user, password, register)
         self.loop = None
+        self.devices = {}
 
     def run(self) -> None:
         """Report public failure codes instead of exception strings."""
@@ -48,12 +49,12 @@ class Worker(QThread):
     def route(self, event: str, info: dict) -> None:
         """Keep short-lived voice credentials off the UI thread."""
         if event == "reply" and info["op"] == "voice_join":
-            self.call.schedule("join", info["data"])
+            self.call.schedule("join", dict(info["data"], devices=self.devices))
         else:
             self.received.emit(event, info)
 
     def audio(self, action: str) -> None:
-        """Dispatch a local microphone, playback or hang-up action."""
+        """Dispatch a local microphone, playback, device list or hang-up action."""
         loop = self.loop
         if loop and not loop.is_closed():
             try:

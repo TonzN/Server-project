@@ -11,7 +11,9 @@ import warnings
 
 SECTIONS = {
     "Venner og private samtaler": {
+        "signal_dm": "Krypterte direktemeldinger, enhetsnøkler og avvist klartekst",
         "desktop_transport": "Klientens nettverkslag og global historikk",
+        "older_server": "Ny klient kan sende globalt via en eldre server",
         "social_pages": "Samtidige forespørsler og sideinndeling",
         "client_state": "Sene svar og trukket tilgang ryddes fra klienten",
         "friend_flow": "Venneforespørsler, varsler og meldinger uten nett",
@@ -28,7 +30,8 @@ SECTIONS = {
         "client_version": "Utdaterte klienter stoppes før registrering og innlogging",
         "profile_crud": "Opprett, les, endre og slett en bruker i PostgreSQL",
         "registration": "Registrering lagrer riktig sikkerhetsmodus",
-        "failed_registration_keeps_counter": "Avvist registrering beholder brukertelleren",
+        "failed_registration": "Databasefeil avviser registreringen",
+        "unique_username": "Samtidig registrering av samme navn gir én konto",
         "login": "Feil passord avvises og riktig passord gir tilgang",
         "get_id": "get_id returnerer egen bruker-ID",
         "async_identity": "Tilgangsnivå hentes for riktig bruker",
@@ -58,7 +61,12 @@ SECTIONS = {
         "unread": "Krypterte leseposisjoner for global, gruppe og direktechat",
         "chat": "Global chat leveres og lagres",
         "retired_actions": "Gamle handlinger er stengt og tilstedeværelse er begrenset",
-        "dm_send_failure": "Mislykket sending lagrer ingen direktemelding",
+        "dm_send_failure": "Direktemelding er lagret selv om utsendingen feiler",
+        "global_send": "Global sending returnerer lagret ID og når gamle klienter",
+        "push_failure": "Varslingsfeil etter lagring melder ikke mislykket sending",
+        "database_failure": "Databasefeil gir aldri Sent, og ingen mottar meldingen",
+        "group_push_order": "Gruppemelding lagres før utsending",
+        "slow_client": "Treg klient forsinker ingen og kobles fra ved full kø",
         "orphaned_group_recipient": "Frakoblet mottaker blokkerer ikke gruppen",
         "group_history": "Bare medlemmer får historikk i riktig rekkefølge",
         "history_name_collision": "Historikk avvises ved like bruker- og gruppenavn",

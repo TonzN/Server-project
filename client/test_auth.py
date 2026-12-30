@@ -47,6 +47,28 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(len(self.window.centralWidget().findChildren(QLineEdit)), 2)
         self.worker.assert_not_called()
 
+    def test_dm_safety(self) -> None:
+        """Label old plaintext and never show a delayed fingerprint for another peer."""
+        w = self.window
+        w.worker = self.worker.return_value
+        w.state = State("ada")
+        w.navigate("dm", user="bob")
+        w.state.posts = [dict(author="bob", body="fixture", id=1, sent=None),
+                         dict(author="ada", body="second", id=2, sent=None, encrypted=True)]
+        w.show_posts(False)
+        labels = [row.text() for row in w.timeline.widget().findChildren(QLabel)]
+        self.assertEqual(labels.count("Legacy message · not end-to-end encrypted"), 1)
+        self.click("Safety number")
+        generation = w.state.generation
+        w.worker.submit.assert_called_with("safety_number", {"user": "bob"}, generation=generation)
+        info = dict(op="safety_number", data={"number": "12345" * 12}, generation=generation)
+        with patch("client.window.QMessageBox.information") as dialog:
+            w.reply(info)
+            self.assertIn("12345 12345", dialog.call_args.args[2])
+            w.navigate("dm", user="cy")
+            w.reply(info)
+            dialog.assert_called_once()
+
     def test_edit_delete(self) -> None:
         """Offer controls only on live own posts and require deletion confirmation."""
         w = self.window
