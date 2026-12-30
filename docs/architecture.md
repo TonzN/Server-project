@@ -6,6 +6,10 @@ This guide follows **SuperApp 0.2.4** and **Server 4** on `dev-build`. It covers
 
 ## System overview
 
+![Chat, SSH administration and Windows update paths](media/architecture.svg)
+
+The three paths share infrastructure. Server 4 runs on the Ubuntu host shown in the middle row. Its database pool handles chat queries. The operator probe reads database metadata separately. The release manager runs inside the Windows control panel. The diagram below expands the desktop connection and startup dependencies.
+
 The word *server* has two meanings in SuperApp. **Server 4** is the Python process serving all clients. **Night Hike**, the server in the [demo](../README.md), is one private community in PostgreSQL. Creating another community adds rows to the database. It needs no new machine, port or Python process.
 
 ```mermaid
@@ -193,6 +197,21 @@ See the [social action reference](../server4/docs/phase4.md) for the operation n
 
 **Transport and privacy.** TLS protects the network connection to Nginx. The service processes message text and stores readable content in PostgreSQL. SuperApp does not provide end-to-end encryption. Use synthetic data in this shared test environment.
 
+## Operator workflows
+
+The [control panel](../server_panel.py) checks SSH access before displaying the window. It dispatches work to a Qt thread so a network call does not block the UI. The [Ubuntu probe](../tools/panel_probe.py) reads host counters and filtered events. Local Unix sockets connect it to the running service for presence and [account commands](../server4/operator_controls.py). A community role cannot open these sockets through the chat protocol.
+
+| Operation | Source | Check before changing state |
+| --- | --- | --- |
+| [Commit and push](../tools/panel_git.py) | Selected whole files for commit, outgoing commits for push | Review each separately. Push stops if the remote has diverged. |
+| [Deploy](../server4/README.md#deployment-and-users) | Local snapshot, including uncommitted edits | Retest the same archive against an isolated database. Check migration IDs before stopping the service. |
+| [Back up](../tools/panel_backups.py) | PostgreSQL on Ubuntu | Confirm creation, then verify the encrypted archive. Existing archives can be checked independently. |
+| [Publish](../tools/panel_release.py) | Latest pushed commit on `dev-build` | Test and build in a temporary checkout, sign the manifest and review migration differences before publishing. |
+
+For example, an uncommitted change to the client can be present in a local test and absent from the published executable. Check the commit shown under Releases. A migration mismatch blocks server installation but allows client publication after an extra confirmation. Neither action applies SQL automatically.
+
+If the service fails to start, the installer attempts to restore the previous code. Database recovery is separate. Keep recovery keys and an archive off the VPS and rehearse a restore in isolation. Archive verification alone cannot establish that a restored application can read its data.
+
 ## Releases and verification
 
 The Windows executable checks GitHub Releases at launch, including prereleases. [updates.py](../client/updates.py) verifies an Ed25519 signature over the version, minimum version, file size and SHA-256. Downloading a new executable requires explicit approval. Verified versions are cached per Windows user and rechecked before launch. The original executable remains available. A signed update manifest and a Windows Authenticode signature serve different purposes. The current EXE has no Authenticode signature.
@@ -202,6 +221,7 @@ The [desktop release guide](../client/README.md) covers the build and publishing
 | Check | What it covers |
 | --- | --- |
 | [Desktop tests](../client/test_auth.py) | Form selection, Enter, password confirmation and sidebar navigation |
+| [Panel tests](../tools/test_managers.py) and [Git tests](../tools/test_panel_git.py) | Backup and release checks, selective commits and push review against disposable remotes |
 | [Update tests](../client/test_updates.py) | Consent, manifest validation, numeric ordering, download integrity and cached launch decisions |
 | [Server tests](../tests/test_server4.py) | Dispatch, session cleanup, logging and client state |
 | [Integration tests](../tests/test_integration.py) | Disposable PostgreSQL, real loopback WebSockets, permissions, concurrent requests and the desktop transport |

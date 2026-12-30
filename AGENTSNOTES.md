@@ -1,6 +1,7 @@
 # Server 4 handoff
 
 Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
+See the [panel gallery](README.md#server-4-control-panel) and [December update](blog/30-12-2026.md). Screenshots use synthetic data.
 0.2.4 deployed via panel with migration 004 and updated grants. See [message changes](server4/docs/phase4.md#message-changes).
 Verified 0.2.3 update download, live WSS login and private account listing. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants

@@ -2,6 +2,8 @@
 
 **A Windows chat app for friends and small communities.** Send a private message, invite a few people to a group chat, or create a server with separate text channels for each topic.
 
+This repository also contains the [Python backend](server4/) and a separate [Windows control panel](#server-4-control-panel) for running the service, managing accounts and shipping updates. [Read the development log](blog/30-12-2026.md).
+
 [**Download SuperApp 0.2.4 for Windows x64**](https://github.com/TonzN/Server-project/releases/download/v0.2.4/SuperApp-0.2.4.exe) · [Release notes](https://github.com/TonzN/Server-project/releases/tag/v0.2.4) · [System architecture](docs/architecture.md) · [Report a bug](https://github.com/TonzN/Server-project/issues)
 
 ![SuperApp demo showing friend requests, a server channel, live replies and the member list](docs/media/superapp.gif)
@@ -15,7 +17,7 @@
 3. Select **Message** to chat privately. Your friend can read the message when they come back online.
 4. Use **Group chats** for a single shared conversation. For several topics, click **+** on the far left to create a server. Open **Members → Invite by username** to bring people in.
 
-**New in 0.2.4** · Right-click your own message to edit, copy or delete it. Confirm deletion in a preview dialog. Deleted messages disappear from the conversation for everyone. On 0.2.1–0.2.3, choose **Update and restart** at launch.
+**Upgrading from 0.2.1–0.2.3?** Choose **Update and restart** at launch. Server 4 requires 0.2.4.
 
 **Test release.** The app connects to a shared development server. Use a test password you don't use elsewhere and keep sensitive information out of chats. Windows may warn about the unsigned executable. Version 0.2.0 requires a one-time manual upgrade. From 0.2.1 onward, the app checks GitHub at startup and asks before downloading updates.
 
@@ -31,11 +33,45 @@
 | [![A conversation in the routes channel](docs/media/channels.png)](docs/media/channels.png) | [![Server members and role controls](docs/media/members.png)](docs/media/members.png) |
 | Select a server's initials to see its channels. Each channel keeps its own history. | Owners and admins can invite members. Owners can promote and demote admins. |
 
+## From a notification to a conversation
+
+Unread counts follow your account across sessions. When the app is active and you reach the bottom of a conversation, the client marks the latest loaded message as read. Optional Windows notifications leave out the message text and work while the app is running.
+
+In **0.2.4**, right-click your own message to edit, copy or delete it. A preview lets you check the message before confirming deletion. Deleted messages disappear from the conversation for everyone.
+
 ## How it works
+
+[![SuperApp architecture showing the chat path through Nginx to Server 4 and PostgreSQL, the SSH operator path and the GitHub update path](docs/media/architecture.svg)](docs/media/architecture.svg)
 
 The PyQt6 client talks to a Python WebSocket service over TLS. PostgreSQL stores friendships, invitations, memberships and messages. The service keeps active connections in memory. A **server** in the interface is a private community hosted by that service.
 
+Login replaces the short-lived connection token with a session token bound to that socket. The client renews it before expiry for up to 24 hours. Server 4 limits requests per account and applies a higher shared limit per IP. Read positions are encrypted at rest. The service can read message text, so chats do not have end-to-end encryption.
+
 [**Read the system guide**](docs/architecture.md) for diagrams, the login sequence, a complete message trace, permission checks, database tables and the update process.
+
+## Server 4 control panel
+
+The operator opens a separate Windows app with an authorized SSH key. The overview puts service health, the WebSocket listener, PostgreSQL connections and online users side by side. A client can reach the listener and still fail login, so the panel separates connection events from authentication results.
+
+[![Control panel overview with four example users, five database connections and a filtered event log](docs/media/panel-overview.png)](docs/media/panel-overview.png)
+
+*Captured in the PyQt6 panel with simulated accounts, events, file changes and traffic. Click any screenshot to enlarge it.*
+
+| Accounts and sessions | VPS traffic |
+| --- | --- |
+| [![Account roles, bans and session controls](docs/media/panel-users.png)](docs/media/panel-users.png) | [![Received and sent traffic with host resource usage](docs/media/panel-traffic.png)](docs/media/panel-traffic.png) |
+| Change a role, ban or unban an account, or end one session. Community admins have no SSH privileges through the app. | Compare incoming and outgoing traffic with CPU, RAM and disk usage. These counters include every service on the Ubuntu host. |
+
+| Git review | Windows releases |
+| --- | --- |
+| [![Selecting files and reviewing a diff before committing](docs/media/panel-git.png)](docs/media/panel-git.png) | [![Preparing a test release with a version, title and notes](docs/media/panel-releases.png)](docs/media/panel-releases.png) |
+| Review a diff, select files and write a local commit. A separate push review lists every outgoing commit on `dev-build`. | Choose a version, name, notes and test or stable status. Build the client and sign its update manifest before reviewing publication. |
+
+**Server deployment** tests a snapshot of the local checkout against disposable PostgreSQL on Ubuntu. Missing migrations block installation. If startup fails, the installer attempts to restore the previous code. **Backups** creates encrypted database archives on the host and verifies existing copies.
+
+**Client publication** builds from the latest pushed `dev-build` commit. Migration differences trigger an extra confirmation. Users choose whether to download the update. A required minimum version can prevent login until they upgrade.
+
+[Operator setup](server4/README.md#windows-control-panel) · [How deployments and releases differ](docs/architecture.md#operator-workflows) · [Development log](blog/30-12-2026.md)
 
 ## Work on SuperApp
 

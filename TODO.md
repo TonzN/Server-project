@@ -2,6 +2,8 @@
 
 ## Next development tasks
 
+- [x] Document the system paths and [control panel gallery](README.md#server-4-control-panel) with synthetic data.
+
 - [x] Add selective local commits, diff previews and separate reviewed dev-build pushes.
 
 - [x] Add encrypted backup creation, verification and GitHub publication with migration review.

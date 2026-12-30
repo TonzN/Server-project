@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="748" viewBox="0 0 1200 748" font-family="Segoe UI, Arial, sans-serif">
+<title>SuperApp architecture</title>
+<desc>Three paths for live chat, private administration and signed client updates. Server 4 uses PostgreSQL and runs on the Ubuntu host.</desc>
+<rect width="1200" height="748" rx="24" fill="#10141f"/>
+<text x="40" y="46" font-size="19" font-weight="700" fill="#76e1ca">01   LIVE CHAT</text>
+<rect x="40" y="67" width="300" height="152" rx="14" fill="#1b2232" stroke="#3a465f"/>
+<text x="62" y="112" font-size="27" font-weight="700" fill="#ffffff">Windows client</text>
+<text x="62" y="154" font-size="21" font-weight="400" fill="#c2ccde">PyQt6 and asyncio</text>
+<text x="62" y="186" font-size="21" font-weight="400" fill="#c2ccde">One socket per session</text>
+<path d="M346 147h96m-9 -8l9 8 -9 8" fill="none" stroke="#76e1ca" stroke-width="3"/>
+<text x="355" y="126" font-size="18" font-weight="600" fill="#76e1ca">WSS /ws</text>
+<rect x="450" y="67" width="300" height="152" rx="14" fill="#1b2232" stroke="#3a465f"/>
+<text x="472" y="112" font-size="27" font-weight="700" fill="#ffffff">Nginx</text>
+<text x="472" y="154" font-size="21" font-weight="400" fill="#c2ccde">TLS on port 443</text>
+<text x="472" y="186" font-size="21" font-weight="400" fill="#c2ccde">Loopback proxy</text>
+<path d="M756 147h96m-9 -8l9 8 -9 8" fill="none" stroke="#76e1ca" stroke-width="3"/>
+<text x="765" y="126" font-size="18" font-weight="600" fill="#76e1ca">WS</text>
+<rect x="860" y="67" width="300" height="152" rx="14" fill="#1b2232" stroke="#3a465f"/>
+<text x="882" y="112" font-size="27" font-weight="700" fill="#ffffff">Server 4</text>
+<text x="882" y="154" font-size="21" font-weight="400" fill="#c2ccde">Python and asyncpg</text>
+<text x="882" y="186" font-size="21" font-weight="400" fill="#c2ccde">Sessions in memory</text>
+<text x="40" y="287" font-size="19" font-weight="700" fill="#aea7ff">02   PRIVATE OPERATIONS</text>
+<rect x="40" y="308" width="300" height="152" rx="14" fill="#1b2232" stroke="#3a465f"/>
+<text x="62" y="353" font-size="27" font-weight="700" fill="#ffffff">Control panel</text>
+<text x="62" y="395" font-size="21" font-weight="400" fill="#c2ccde">Windows operator app</text>
+<text x="62" y="427" font-size="21" font-weight="400" fill="#c2ccde">SSH key required</text>
+<path d="M346 388h96m-9 -8l9 8 -9 8" fill="none" stroke="#aea7ff" stroke-width="3"/>
+<text x="355" y="367" font-size="18" font-weight="600" fill="#aea7ff">SSH</text>
+<rect x="450" y="308" width="300" height="152" rx="14" fill="#1b2232" stroke="#3a465f"/>
+<text x="472" y="353" font-size="27" font-weight="700" fill="#ffffff">Ubuntu host</text>
+<text x="472" y="395" font-size="21" font-weight="400" fill="#c2ccde">Service and log checks</text>
+<text x="472" y="427" font-size="21" font-weight="400" fill="#c2ccde">Local control sockets</text>
+<path d="M756 388h96m-9 -8l9 8 -9 8" fill="none" stroke="#aea7ff" stroke-width="3"/>
+<text x="765" y="367" font-size="18" font-weight="600" fill="#aea7ff">SQL</text>
+<rect x="860" y="308" width="300" height="152" rx="14" fill="#1b2232" stroke="#3a465f"/>
+<text x="882" y="353" font-size="27" font-weight="700" fill="#ffffff">PostgreSQL</text>
+<text x="882" y="395" font-size="21" font-weight="400" fill="#c2ccde">Messages and accounts</text>
+<text x="882" y="427" font-size="21" font-weight="400" fill="#c2ccde">Encrypted read positions</text>
+<text x="40" y="528" font-size="19" font-weight="700" fill="#ffca84">03   CLIENT UPDATES</text>
+<rect x="40" y="549" width="300" height="152" rx="14" fill="#1b2232" stroke="#3a465f"/>
+<text x="62" y="594" font-size="27" font-weight="700" fill="#ffffff">Release manager</text>
+<text x="62" y="636" font-size="21" font-weight="400" fill="#c2ccde">Build from dev-build</text>
+<text x="62" y="668" font-size="21" font-weight="400" fill="#c2ccde">Sign update metadata</text>
+<path d="M346 629h96m-9 -8l9 8 -9 8" fill="none" stroke="#ffca84" stroke-width="3"/>
+<text x="355" y="608" font-size="18" font-weight="600" fill="#ffca84">Publish</text>
+<rect x="450" y="549" width="300" height="152" rx="14" fill="#1b2232" stroke="#3a465f"/>
+<text x="472" y="594" font-size="27" font-weight="700" fill="#ffffff">GitHub Releases</text>
+<text x="472" y="636" font-size="21" font-weight="400" fill="#c2ccde">Windows executable</text>
+<text x="472" y="668" font-size="21" font-weight="400" fill="#c2ccde">Signed manifest</text>
+<path d="M756 629h96m-9 -8l9 8 -9 8" fill="none" stroke="#ffca84" stroke-width="3"/>
+<text x="765" y="608" font-size="18" font-weight="600" fill="#ffca84">HTTPS</text>
+<rect x="860" y="549" width="300" height="152" rx="14" fill="#1b2232" stroke="#3a465f"/>
+<text x="882" y="594" font-size="27" font-weight="700" fill="#ffffff">Client updater</text>
+<text x="882" y="636" font-size="21" font-weight="400" fill="#c2ccde">Ask before download</text>
+<text x="882" y="668" font-size="21" font-weight="400" fill="#c2ccde">Verify before launch</text>
+<path d="M1010 219v89m-8 -10l8 10 8 -10" fill="none" stroke="#76e1ca" stroke-width="3"/>
+<text x="1025" y="270" font-size="18" font-weight="600" fill="#76e1ca">SQL</text>
+</svg>
