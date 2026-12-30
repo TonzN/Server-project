@@ -43,7 +43,7 @@ A desktop client opens one WebSocket per session. Nginx terminates TLS for `wss:
 
 ## Desktop client
 
-[The entry point](../client/__main__.py) launches [window.py](../client/window.py). The Qt main thread renders views and processes clicks. [widgets.py](../client/widgets.py) defines reusable controls and styles. Text from users is displayed as plain text.
+[The entry point](../client/__main__.py) launches [window.py](../client/window.py). The window owns the session, shared state and network events. Its views are mixins in separate modules: [login and updates](../client/login_view.py), [navigation](../client/navigation_view.py), [chat](../client/chat_view.py), [voice](../client/voice_view.py) and [list pages with settings](../client/list_views.py). [text.py](../client/text.py) holds error messages and role names. The Qt main thread renders views and processes clicks. [widgets.py](../client/widgets.py) defines reusable controls and styles. Text from users is displayed as plain text.
 
 - **Navigation.** S4 opens the home menu. Server icons switch the sidebar to the selected server's channels. Group chats show the conversation and members. The membership page keeps the surrounding space visible.
 - **Local state.** [state.py](../client/state.py) tracks the signed-in user, relationships, spaces, selected target and ordered message pages. Selecting another conversation increments a generation counter. An old reply carrying the previous generation cannot populate the new view. A refreshed snapshot removes a conversation if the user has lost access.

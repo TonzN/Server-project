@@ -27,7 +27,7 @@ git log -3 --oneline
 
 | Area | Start here | Follow through |
 | --- | --- | --- |
-| Desktop UI | `client/window.py`, `widgets.py`, `message_actions.py` under `client/` | `client/state.py` and `client/test_auth.py` cover navigation, settings and chat behavior |
+| Desktop UI | `client/window.py` for session and events, then `login_view.py`, `navigation_view.py`, `chat_view.py`, `voice_view.py`, `list_views.py`, `text.py`, `widgets.py`, `message_actions.py` under `client/` | `client/state.py` and `client/test_auth.py` cover navigation, settings and chat behavior |
 | Client networking | `client/worker.py` runs asyncio, `client/transport.py` owns the single WSS reader | Keep Qt updates on the UI thread. Use the command queue and `client/contracts.py` |
 | Login and routing | `server4/server_manager.py`, `server4/config.json` | Check both async dispatch maps, packet validation and [WebSocket access](server4/docs/websocket-access.md) |
 | Friends, DMs, groups and channels | `server4/social_manager.py` handles the `social` action by `op` | [Social operations](server4/docs/phase4.md), [sessions and unread state](server4/docs/session-and-unread.md) |
@@ -39,13 +39,13 @@ git log -3 --oneline
 
 Follow [coding standards](server4/docs/standards.md) and [wire contracts](server4/docs/data-contracts.md). Match nearby Python with four spaces, type hints and short docstrings. Validate client data, derive identity from the authenticated socket and check resource permissions separately. A version or release-file check cannot establish that a running client is trustworthy.
 
-## Current handoff at local commit `26d867e` plus working tree
+## Current handoff at local commit `5d611ad` plus working tree
 
-Recheck this snapshot against Git and the latest handoff. A fresh GitHub clone may lack the Signal work. At handoff, the Rust crate, Python bridge helpers, tests, guide and migration were untracked alongside tracked edits. If missing, ask for the owner's working tree before recreating them.
+Recheck this snapshot against Git and the latest handoff. A fresh GitHub clone may lack the Signal work. It is committed locally in `5d611ad`, which was not pushed at handoff. If missing, ask for the owner's working tree before recreating them.
 
 - **Local preview** — [Signal DMs](docs/signal-dms.md) use Rust libsignal directly through PyO3 in [lib.rs](client/native/src/lib.rs). [secure_dm.py](client/secure_dm.py) manages Windows DPAPI-protected local state and safety numbers. One Windows profile per account. No recovery or reset. Never delete the vault to fix login.
 - **Scope** — New friend DM sends and edits require encrypted envelopes. Keep old plaintext history readable and never silently retry in plaintext. Groups, server channels, global chat and voice are outside this feature.
-- **Pending** — The last recorded database state is 001–007. [008_signal_dm.sql](server4/migrations/008_signal_dm.sql) and [grants](tools/social_grants.sql) still require owner action after a verified backup, as does [009_account_ids.sql](server4/migrations/009_account_ids.sql). Verify live status separately before rollout. Use an updated panel so the deployment archive includes the new Python module and the release workflow builds the Rust extension.
+- **Deployed** - The rebuilt panel and Server 4 at 5d611ad were installed on 2026-12-30 UTC. Migration 008 was present. A verified encrypted backup preceded 009 and grants. The panel confirmed 001-009 and the external WSS handshake passed. Client release and two-device validation are separate.
 - **Next validation** — Review key lifecycle, recovery, first-contact trust and upstream distribution terms. Test two packaged Windows clients on separate PCs with disposable accounts, compare safety numbers, then exercise send, edit, delete, offline delivery and reconnect. Coordinate a mandatory client update with the backend. The first mandatory release with file verification can block Python source clients.
 
 ## Local development and tests

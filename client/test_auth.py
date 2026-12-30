@@ -236,8 +236,8 @@ class AuthTests(unittest.TestCase):
         account = w.centralWidget().findChild(QWidget, "myAccount")
         self.assertEqual(account.findChild(QLabel, "avatar").property("profileName"), "ada")
         encoded = "A" * 12288
-        with patch("client.window.QFileDialog.getOpenFileName", return_value=("test.png", "")), \
-                patch("client.window.encode_icon", return_value=encoded), \
+        with patch("client.navigation_view.QFileDialog.getOpenFileName", return_value=("test.png", "")), \
+                patch("client.navigation_view.encode_icon", return_value=encoded), \
                 patch.object(QMessageBox, "exec", side_effect=[QMessageBox.StandardButton.Cancel,
                                                              QMessageBox.StandardButton.Save]):
             self.click("Choose picture")

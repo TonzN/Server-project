@@ -3,11 +3,11 @@
 ## Next development tasks
 
 - [x] Local [Signal DM preview](docs/signal-dms.md) with Rust/PyO3, protected Windows storage and safety numbers.
-- [ ] Before rollout, review licensing, prekey rotation, one-time prekeys, recovery and security. Test packaged clients on two PCs. Apply migrations 008 and 009 with grants after verified backup. Rebuild the panel first.
+- [ ] Before client distribution, review licensing, prekey rotation, one-time prekeys, recovery and security. Test packaged clients on two PCs.
 
 - [x] Review Server 4 WebSocket authorization and add regression tests for denied actions.
 - [x] Prepare automatic release-file checks for the first mandatory release.
-- [ ] Owner rollout with updated panel and server. Test a packaged Windows login and verify release activation before inviting testers.
+- [ ] Test a packaged Windows login and verify release activation before inviting testers.
 - [x] Remove seven obsolete WebSocket actions for DM, presence and history. See [access rules](server4/docs/websocket-access.md).
 
 - [x] Add inline edits, shared message previews, Unicode emoji, member presence, personal profile pictures, server icons and renaming.
@@ -61,7 +61,7 @@
 - [x] Test group-to-DM transitions, history ordering and send failures.
 - [x] Store global messages before delivery and report database failures to the sender.
 - [x] Push without waiting for slow clients.
-- [x] Assign account IDs and enforce unique usernames in PostgreSQL (migration 009, not applied).
+- [x] Assign account IDs and enforce unique usernames in PostgreSQL (migration 009 applied after verified backup). Rebuilt the panel and deployed 5d611ad with migrations 001-009 and grants verified.
 - [x] Return structured replies for global sending. Login, join and ping keep their string replies.
 - [ ] Remove message_group once the minimum client version supports global_send.
 - [ ] Confirm offline message behavior for the retired DM handler.

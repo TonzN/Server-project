@@ -2,7 +2,7 @@
 
 Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
 See the [panel gallery](README.md#server-4-control-panel) and [December update](blog/30-12-2026.md). Screenshots use synthetic data.
-Migrations 001–007 applied. **Pending 008_signal_dm.sql, 009_account_ids.sql and grants.** [Signal DM preview](docs/signal-dms.md) needs updated panel, Rust extension and two-device validation. No key recovery. [Voice setup](ops/livekit/README.md) covers relay checks. Device choice lives in client/voice_settings.py. Settings has a local speaker test and Reconnect muted. A two-person audible call and the packaged app remain unverified.
+Server 4 deployed from 5d611ad on 2026-12-30 UTC. Verified backup before 009, migrations 001-009 and grants confirmed. Updated panel installed. [Signal DM preview](docs/signal-dms.md) still needs packaged two-device validation. No key recovery. [Voice setup](ops/livekit/README.md) covers relay checks. Device choice lives in client/voice_settings.py. Settings has a local speaker test and Reconnect muted. A two-person audible call and the packaged app remain unverified.
 Verified 0.2.3 update download, live WSS login and private account listing. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
@@ -19,11 +19,11 @@ incremental changes and prior approval for architecture decisions.
 | Friends, spaces, invites, channels | social_manager.py, migrations/001_social.sql | [Social contract](server4/docs/phase4.md) |
 
 New PyQt6 desktop app lives in [client/](client/README.md). Run from repo
-root with `python -m client`. Keep the old main checkout and EXE intact.
+root with `python -m client`. Views live in client/*_view.py and list_views.py, mixed into Window in window.py. Keep the old main checkout and EXE intact.
 Windows build: `python -m tools.build_client` writes a versioned EXE to dist/.
 Select affected desktop tests. For the right-hand member panel, start with `client.test_auth.AuthTests.test_sidebar` and `test_space_settings`.
 Minimum floor 0.2.4. Local source requires migrations 001–009 and private positions.key.
-See [WebSocket access review](server4/docs/websocket-access.md). Seven legacy DM, presence and history keys removed locally. File verification is local only. Update panel and backend together before publication. First mandatory release blocks source clients on that service.
+See [WebSocket access review](server4/docs/websocket-access.md). Seven legacy actions retired. Live minimum 0.4.0 at deployment. File verification supported but not enforced yet. A mandatory release with file checks blocks source clients.
 See [session and unread rules](server4/docs/session-and-unread.md). See [signed update workflow](client/README.md) before releasing.
 
 - SSH-only accounts: server4/operator_controls.py. [Deployment and roles](server4/README.md#deployment-and-users).
