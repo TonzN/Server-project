@@ -23,8 +23,10 @@ needed for the task. Verify notes against code before relying on them.
 - Never log secrets, JWTs, profile rows or message contents. Keep credentials
   out of commits. Use isolated test data. Do not deploy or modify live data
   unless requested.
-- Run `python -m unittest discover -s tests -v` in the project environment
-  from the repository root. Report what ran and what remains unverified.
+- Select tests based on the changed behavior and affected callers. Run the
+  relevant cases from the repository root in the project environment. Skip
+  unrelated suites by default. Expand coverage when the impact is broad or
+  uncertain, or when requested. Report what ran and what remains unverified.
 - Update the relevant docs, TODO and handoff when behavior or status changes.
   Keep AGENTSNOTES.md short by replacing stale facts and linking to details.
   Record decisions and blockers, never credentials or full chat transcripts.

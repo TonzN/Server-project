@@ -16,7 +16,19 @@ Use two windows and two different accounts to try both sides of an invitation. I
 
 ## Edit and delete
 
+In the development client, edit directly in the message row. **Enter** saves, **Shift+Enter** inserts a line and **Esc** cancels. The normal chat row and deletion preview share the same initials, author and local timestamp. The editor keeps your draft during a refresh or a rejected save. Switching conversations closes the editor.
+
 Right-click your own message to **Edit message**, **Copy text** or **Delete message**. Edits support up to 4,000 characters. The delete dialog previews the post and defaults to Cancel. Confirming removes the message from chat and future history pages. A deletion audit records the time and encrypted references. Existing backups and copies made by other people may still contain earlier text.
+
+## Emoji and communities (development client)
+
+Use the smiley inside the message field or beside the edit controls. Search by English name and click a result. Typing the final colon in `:smile:`, `:heart:` or `:thumbsup:` inserts the Unicode character at the cursor. Unknown codes stay as text. Windows supplies the glyphs, so some newer characters and flags may display differently across devices. Install the updated [client dependencies](requirements.txt) before running or packaging the client.
+
+Click **Members** at the top of the chat to hide or show the panel on the right and resize the chat. The panel sits flush with the right edge. Servers list the owner first, then administrators and members. Within each role, online users come first, then names in alphabetical order. Group chats keep one list. Each group or server remembers its own choice until logout. A green dot on the avatar means online, gray means offline. Hover for the status. Presence updates on sync, normally within 20 seconds. Use **Manage members** at the bottom of that panel for invitations and roles, or **Member details** as a regular member.
+
+Use **Settings → Choose picture** to preview and share a profile picture. **Remove** restores your initials. Friends and people in your groups and servers can see your picture, including beside your messages. Other users see initials. Only a cropped 48 × 48 image is uploaded. Previously downloaded copies cannot be recalled.
+
+Owners can rename a server or group under **Server settings** or **Group settings**. Server owners can also preview, replace or remove a square image. Choose a PNG, JPEG or WebP up to 24 megapixels. The client sends only the cropped 48 × 48 pixels. Owners and admins can use **Server settings → Rename channel**. These controls require the updated backend and migrations 005 and 006.
 
 ## Unread messages and notifications
 

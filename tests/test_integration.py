@@ -169,6 +169,86 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.social(b, "history", "forbidden", user="ada")
         self.assertFalse((await self.social(b, "sync"))["links"])
 
+    async def test_profile_images(self) -> None:
+        """Enforce self, accepted friend and current co-membership on every fetch."""
+        a, b = [await self.register(name) for name in ("ada", "bob")]
+        icon = "A" * 12288
+
+        async def images(client: tuple) -> dict:
+            """Request the same image regardless of its visibility in sync."""
+            return (await self.social(client, "get_avatars", names=["ada"]))["avatars"]
+
+        await self.social(a, "set_avatar", "invalid_data", icon="bad")
+        await self.social(b, "set_avatar", "invalid_data", icon=icon, user="ada")
+        await self.social(a, "set_avatar", icon=icon)
+        self.assertEqual((await images(a))["ada"], [1, icon])
+        await self.social(a, "request", user="bob")
+        self.assertFalse(await images(b))
+        await self.social(b, "accept", user="ada")
+        self.assertEqual((await self.social(b, "sync"))["avatars"], {"ada": 1})
+        self.assertIn("ada", await images(b))
+        await self.social(a, "unfriend", user="bob")
+        self.assertFalse(await images(b))
+        await self.social(a, "create", name="Study", kind="group")
+        sid = (await self.social(a, "sync"))["spaces"][0]["id"]
+        await self.social(a, "invite", space=sid, user="bob")
+        self.assertFalse(await images(b))
+        await self.social(b, "join", space=sid)
+        self.assertIn("ada", await images(b))
+        await self.social(b, "leave", space=sid)
+        self.assertFalse(await images(b))
+        await self.social(a, "set_avatar", icon=None)
+        self.assertFalse(await images(a))
+        await self.social(a, "set_avatar", icon=icon)
+        self.assertEqual((await self.social(a, "sync"))["avatars"], {"ada": 3})
+
+    async def test_space_settings(self) -> None:
+        """Only members see icons and presence. Renames retain channel identity."""
+        a, b = [await self.register(name) for name in ("ada", "bob")]
+        await self.social(a, "create", kind="server", name="Club")
+        await self.social(a, "create", kind="group", name="Team")
+        server, group = (await self.social(a, "sync"))["spaces"]
+        sid, gid = server["id"], group["id"]
+        cid = server["channels"][0]["id"]
+        icon = "A" * 12288
+        await self.social(a, "set_icon", "invalid_data", space=sid, icon="!" * 12288)
+        await self.social(a, "set_icon", "forbidden", space=gid, icon=icon)
+        await self.social(a, "set_icon", space=sid, icon=icon)
+        await self.social(a, "rename_space", space=gid, name="Study")
+        await self.social(a, "rename_space", space=sid, name="Hiking")
+        await self.social(a, "invite", space=sid, user="bob")
+        await self.social(b, "get_icon", "forbidden", space=sid)
+        await self.social(b, "join", space=sid)
+        view = (await self.social(b, "sync"))["spaces"][0]
+        self.assertTrue(all(m["online"] for m in view["members"]))
+        self.assertEqual(view["name"], "Hiking")
+        self.assertNotIn("icon", view)
+        self.assertEqual((await self.social(b, "get_icon", space=sid))["icon"], icon)
+        await self.social(a, "send", channel=cid, body="😄❤️")
+        await b[0].close()
+        for _ in range(50):
+            if db.get_user("bob") is None:
+                break
+            await asyncio.sleep(0.02)
+        members = (await self.social(a, "sync"))["spaces"][0]["members"]
+        self.assertEqual({m["name"]: m["online"] for m in members}, {"ada": True, "bob": False})
+        b = await self.sign_in("bob")
+        await self.social(b, "rename_channel", "forbidden", space=sid, channel=cid, name="maps")
+        await self.social(a, "promote", space=sid, user="bob")
+        await self.social(b, "set_icon", "forbidden", space=sid, icon=None)
+        await self.social(b, "rename_space", "forbidden", space=sid, name="Other")
+        await self.social(b, "rename_channel", "forbidden", space=sid,
+                          channel=group["channels"][0]["id"], name="maps")
+        await self.social(b, "rename_channel", space=sid, channel=cid, name="maps")
+        self.assertEqual((await self.social(b, "history", channel=cid))["posts"][0]["body"], "😄❤️")
+        await self.social(a, "set_icon", space=sid, icon=None)
+        server, group = (await self.social(a, "sync"))["spaces"]
+        self.assertIsNone(server["icon_version"])
+        self.assertEqual(group["name"], "Study")
+        self.assertEqual((server["channels"][0]["id"], server["channels"][0]["name"]), (cid, "maps"))
+        await self.social(b, "leave", space=sid)
+        await self.social(b, "get_icon", "forbidden", space=sid)
+
     async def test_space_access(self) -> None:
         """Access ends on removal, including history and pending admin invitations."""
         a, b, c = [await self.register(name) for name in ("ada", "bob", "cy")]

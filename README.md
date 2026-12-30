@@ -67,7 +67,7 @@ The operator opens a separate Windows app with an authorized SSH key. The overvi
 | [![Selecting files and reviewing a diff before committing](docs/media/panel-git.png)](docs/media/panel-git.png) | [![Preparing a test release with a version, title and notes](docs/media/panel-releases.png)](docs/media/panel-releases.png) |
 | Review a diff, select files and write a local commit. A separate push review lists every outgoing commit on `dev-build`. | Choose a version, name, notes and test or stable status. Build the client and sign its update manifest before reviewing publication. |
 
-**Server deployment** tests a snapshot of the local checkout against disposable PostgreSQL on Ubuntu. Missing migrations block installation. If startup fails, the installer attempts to restore the previous code. **Backups** creates encrypted database archives on the host and verifies existing copies.
+**Server deployment** tests a snapshot of the local checkout against disposable PostgreSQL on Ubuntu. If migrations or grants are missing, the panel offers to create and verify an encrypted backup, apply the SQL and recheck the result before installation. If startup fails, the installer attempts to restore the previous code. **Backups** creates encrypted database archives on the host and verifies existing copies.
 
 **Client publication** builds from the latest pushed `dev-build` commit. Migration differences trigger an extra confirmation. Users choose whether to download the update. A required minimum version can prevent login until they upgrade.
 

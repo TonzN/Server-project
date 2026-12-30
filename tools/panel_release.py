@@ -28,12 +28,28 @@ def remote(task: dict) -> dict:
     source = Path(__file__).with_name("panel_backups.py").read_bytes()
     data = b"TASK = " + ascii(task).encode("ascii") + bytes([10]) + source
     reply = subprocess.run(ssh_args(f"exec {PYTHON} -"), input=data, capture_output=True,
-                           creationflags=HIDDEN, timeout=830 if task["kind"] in ("backup", "verify") else 25,
+                           creationflags=HIDDEN, timeout=1100 if task["kind"] in ("backup", "verify", "apply", "prune") else 25,
                            check=True)
     result = json.loads(reply.stdout)
     if "error" in result:
-        raise Notice("Could not verify the operation. Check Ubuntu permissions, space, key and database.")
+        messages = {"changed": "The reviewed state changed. Refresh and review again.",
+                    "backup_failed": "Backup creation or verification failed. No SQL was applied.",
+                    "mismatch": "Blocked. Check migration numbering, installed SQL hashes and supported SQL format.",
+                    "unconfirmed": "Could not confirm migration and grants. Check Migrations and Backups before retrying."}
+        raise Notice(messages.get(result["error"], "Check Ubuntu permissions, available space, key and database."))
     return result
+
+
+def sql_source(archive: zipfile.ZipFile) -> dict:
+    """Pin migration and grant text to the exact build or deployment snapshot."""
+    def read(name: str) -> str:
+        """Normalize checkout line endings before comparison with installed files."""
+        return archive.read(name).decode("utf-8-sig").replace("\r\n", "\n")
+
+    names = [n for n in archive.namelist() if n.startswith("server4/migrations/") and n.endswith(".sql")]
+    if "tools/social_grants.sql" not in archive.namelist() or not names:
+        raise Notice("Missing migrations or tools/social_grants.sql. Rebuild from a complete project.")
+    return {"files": {Path(n).name: read(n) for n in names}, "grants": read("tools/social_grants.sql")}
 
 
 def migration_files(folder: Path) -> dict:
@@ -125,6 +141,7 @@ class Build:
     sha: str
     digest: str
     files: dict
+    sql: dict | None = None
 
 
 def build(project: Path, number: str, sha: str) -> Build:
@@ -133,13 +150,14 @@ def build(project: Path, number: str, sha: str) -> Build:
     if not python.is_file():
         raise Notice("Select the trusted project folder containing .venv and Git history.")
     result = subprocess.run(["git", "archive", "--format=zip", sha, "client", "tools/build_client.py",
-                             "tools/sign_client.py", "server4/config.json", "server4/migrations"],
+                             "tools/sign_client.py", "server4/config.json", "server4/migrations", "tools/social_grants.sql"],
                             cwd=project, env=env(), capture_output=True, creationflags=HIDDEN, timeout=60)
     if result.returncode:
         raise Notice("The pushed dev-build commit is missing locally. Fetch it in the selected project.")
     with tempfile.TemporaryDirectory() as temp:
         stage = Path(temp)
         with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
+            sql = sql_source(archive)
             archive.extractall(stage)
         init = stage / "client/__init__.py"
         code, count = re.subn(r'(?m)^__version__ = "[0-9.]+"$', f'__version__ = "{number}"',
@@ -167,11 +185,16 @@ def build(project: Path, number: str, sha: str) -> Build:
         folder = Path(tempfile.mkdtemp(dir=parent, prefix=number + "-"))
         for name in (info.filename, MANIFEST):
             shutil.copyfile(output / name, folder / name)
-        return Build(folder, number, minimum, sha, info.sha256, migration_files(stage))
+        return Build(folder, number, minimum, sha, info.sha256, migration_files(stage), sql)
 
 
 def migration_review(project: Path, item: Build) -> list[str]:
     """Perform a fresh, read-only check at each publication boundary."""
+    if not item.sql:
+        raise Notice("Missing release SQL. Rebuild before publishing.")
+    plan = remote({"kind": "plan", "source": item.sql})["plan"]
+    if plan["pending"] or plan["grants_needed"]:
+        raise Notice("Database changes are required. Review the release again.")
     return warnings(item.files, migration_files(project), remote({"kind": "schema"}))
 
 

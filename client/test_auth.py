@@ -73,10 +73,27 @@ class AuthTests(unittest.TestCase):
             item = next(a.defaultWidget() for a in menu.actions() if a.defaultWidget().text() == text)
             item.click()
 
-        with patch("client.window.QInputDialog.getMultiLineText", return_value=("change", True)):
-            choose("Edit message")
+        choose("Edit message")
+        self.assertTrue(w.timeline.isAncestorOf(w.editor))
+        self.assertEqual(w.editor.toPlainText(), "fixture")
+        QTest.keyClick(w.editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+        self.assertEqual(w.editor.toPlainText(), "fixture\n")
+        w.show_posts(False)
+        self.assertEqual(w.editor.toPlainText(), "fixture\n")
+        QTest.keyClick(w.editor, Qt.Key.Key_Escape)
+        self.assertIsNone(w.editor)
+        w.worker.submit.assert_not_called()
+        w.modify("edit", w.state.posts[0])
+        w.editor.setPlainText("change")
+        QTest.keyClick(w.editor, Qt.Key.Key_Return)
         w.worker.submit.assert_called_once_with("edit", {"global": True, "id": 1, "body": "change"},
-                                                generation=w.state.generation)
+                                                generation=w.state.generation, editing=1)
+        w.receive("denied", dict(op="edit", code="rate_limited", generation=w.state.generation, editing=1))
+        self.assertFalse(w.editor.isReadOnly())
+        self.assertEqual(w.editor.toPlainText(), "change")
+        w.cancel_edit()
+        own = next(x for x in w.timeline.findChildren(QLabel) if x.text() == "fixture"
+                   and x.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu)
         with patch.object(DeleteDialog, "exec", return_value=0):
             choose("Delete message")
         self.assertEqual(w.worker.submit.call_count, 1)
@@ -88,6 +105,151 @@ class AuthTests(unittest.TestCase):
                                            changed=1)
         w.reply(dict(op="global_history", changed=1, generation=w.state.generation, data={"posts": []}))
         self.assertFalse(any(row["id"] == 1 for row in w.state.posts))
+
+    def test_edit_refresh(self) -> None:
+        """Presence sync keeps a draft local to its conversation until acknowledged."""
+        w = self.window
+        w.worker = self.worker.return_value
+        w.state = State("ada")
+        w.navigate("global")
+        msg = dict(id=7, author="ada", body="original", sent="2026-12-29T01:05:00+01:00")
+        w.state.posts = [msg]
+        w.show_posts(False)
+        w.modify("edit", msg)
+        w.editor.setPlainText("revised")
+        w.reply(dict(op="sync", data=dict(spaces=[], links=[], invites=[dict(id=42)])))
+        self.app.processEvents()
+        self.assertTrue(w.timeline.isAncestorOf(w.editor))
+        self.assertEqual(w.editor.toPlainText(), "revised")
+        self.click("Save  ·  Enter")
+        w.reply(dict(op="edit", editing=7, generation=w.state.generation, data=dict(id=7, public=True)))
+        self.assertIsNone(w.editor)
+        w.modify("edit", msg)
+        w.navigate("friends")
+        self.assertIsNone(w.editor)
+
+    def test_space_settings(self) -> None:
+        """Show presence, request a changed icon once and target a stable channel ID."""
+        from client.widgets import decode_icon, encode_icon
+        from PyQt6.QtGui import QImage
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder:
+            image = QImage(160, 90, QImage.Format.Format_RGB32)
+            image.fill(Qt.GlobalColor.blue)
+            path = folder + "/picture.png"
+            self.assertTrue(image.save(path))
+            encoded = encode_icon(path)
+        self.assertEqual(len(encoded), 12288)
+        self.assertFalse(decode_icon(encoded).isNull())
+        with self.assertRaises(ValueError):
+            decode_icon("bad")
+        w = self.window
+        w.worker = self.worker.return_value
+        space = dict(id=5, kind="server", role="owner", name="Club", icon_version=2,
+                     members=[dict(name="ada", role="owner", online=True),
+                              dict(name="bob", role="member", online=False)],
+                     channels=[dict(id=8, name="general")], pending=[])
+        w.state = State("ada", spaces=[space])
+        w.navigate("channel", channel=8)
+        w.worker.submit.assert_any_call("get_icon", {"space": 5})
+        w.reply(dict(op="get_icon", data=dict(icon=encoded, icon_version=2)))
+        self.assertFalse(w.tiles[5, 2].icon().isNull())
+        self.assertEqual(len(w.member_panel.findChildren(QLabel, "presence")), 2)
+        self.assertFalse(any(x.text() in ("Online", "Offline") for x in w.member_panel.findChildren(QLabel)))
+        w.update_profiles({"avatars": {"bob": 1}})
+        w.paint_profiles()
+        w.worker.submit.assert_called_with("get_avatars", {"names": ["bob"]})
+        w.reply(dict(op="get_avatars", data={"avatars": {"bob": [1, encoded]}}))
+        photo = next(x for x in w.member_panel.findChildren(QLabel, "avatar") if x.property("profileName") == "bob")
+        self.assertFalse(photo.pixmap().isNull())
+        w.update_profiles({"avatars": {}})
+        w.paint_profiles()
+        self.assertEqual(photo.text(), "BO")
+        w.composer.setText("draft")
+        self.click("Members  ·  2")
+        self.assertTrue(w.member_panel.isHidden())
+        self.assertEqual(w.composer.text(), "draft")
+        w.worker.submit.reset_mock()
+        w.render()
+        self.assertTrue(w.member_panel.isHidden())
+        self.click("Members  ·  2")
+        self.assertFalse(w.member_panel.isHidden())
+        self.assertFalse(any(call.args[0] == "get_icon" for call in w.worker.submit.call_args_list))
+        menu = next(b.menu() for b in w.centralWidget().findChildren(QPushButton) if b.text() == "Server settings")
+        with patch("client.window.QInputDialog.getText", return_value=("routes", True)):
+            menu.actions()[-1].menu().actions()[0].trigger()
+        w.worker.submit.assert_called_with("rename_channel", dict(space=5, channel=8, name="routes"))
+        space["role"] = "admin"
+        admin = w.space_options(space)
+        self.assertEqual([a.text() for a in admin.menu().actions()], ["Rename channel"])
+        space["role"] = "member"
+        w.render()
+        self.assertFalse(any(b.text() == "Server settings" for b in w.centralWidget().findChildren(QPushButton)))
+
+    def test_member_order(self) -> None:
+        """Rank takes priority over presence, then sort online members first."""
+        w = self.window
+        w.worker = self.worker.return_value
+        members = [dict(name=name, role=role, online=online) for name, role, online in [
+            ("Ada", "member", False), ("Bob", "member", True), ("Cy", "admin", True), ("Dee", "owner", False)]]
+        w.state = State("Bob", spaces=[dict(id=1, name="Tower", kind="server", role="member",
+                                            members=members, channels=[dict(id=7, name="maps")])])
+        w.navigate("channel", channel=7)
+        self.app.processEvents()
+        names = [x.property("profileName") for x in w.member_panel.findChildren(QLabel, "avatar")]
+        self.assertEqual(names, ["Dee", "Cy", "Bob", "Ada"])
+        self.assertEqual(w.member_panel.mapTo(w.centralWidget(), w.member_panel.rect().topRight()).x(),
+                         w.centralWidget().rect().right())
+
+    def test_profile_settings(self) -> None:
+        """Require confirmation and send only the signed-in user's new picture."""
+        from PyQt6.QtWidgets import QMessageBox
+        w = self.window
+        w.worker = self.worker.return_value
+        w.state = State("ada")
+        w.update_profiles({"avatars": {}})
+        w.navigate("settings")
+        encoded = "A" * 12288
+        with patch("client.window.QFileDialog.getOpenFileName", return_value=("test.png", "")), \
+                patch("client.window.encode_icon", return_value=encoded), \
+                patch.object(QMessageBox, "exec", side_effect=[QMessageBox.StandardButton.Cancel,
+                                                             QMessageBox.StandardButton.Save]):
+            self.click("Choose picture")
+            w.worker.submit.assert_not_called()
+            self.click("Choose picture")
+            w.worker.submit.assert_called_once_with("set_avatar", {"icon": encoded})
+        w.reply(dict(op="sync", data=dict(avatars={"ada": 1}, spaces=[], invites=[], links=[])))
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            self.click("Remove")
+        w.worker.submit.assert_called_with("set_avatar", {"icon": None})
+
+    def test_emoji(self) -> None:
+        """Insert standard aliases and picker results without overwriting adjacent text."""
+        from PyQt6.QtWidgets import QListWidget
+        w = self.window
+        w.worker = self.worker.return_value
+        w.state = State("ada")
+        w.navigate("global")
+        QTest.keyClicks(w.composer, ":smile::heart: :not_an_emoji:")
+        self.assertEqual(w.composer.text(), "😄❤️ :not_an_emoji:")
+        w.composer.setText("🔥 end")
+        w.composer.setCursorPosition(2)
+        QTest.keyClicks(w.composer, ":thumbsup:")
+        self.assertEqual(w.composer.text(), "🔥👍 end")
+        w.composer.picker.click()
+        self.app.processEvents()
+        popup = self.app.activePopupWidget()
+        search = popup.findChild(QLineEdit)
+        search.setText("rocket")
+        grid = popup.findChild(QListWidget)
+        self.assertEqual(grid.currentItem().text(), "🚀")
+        QTest.keyClick(search, Qt.Key.Key_Return)
+        self.assertEqual(w.composer.text(), "🔥👍🚀 end")
+        msg = dict(id=1, body="hello ", author="ada", sent=None)
+        w.state.posts = [msg]
+        w.modify("edit", msg)
+        QTest.keyClicks(w.editor, ":smile:")
+        self.assertEqual(w.editor.toPlainText(), "hello 😄")
 
     def test_notifications(self) -> None:
         """A hidden chat stays unread and a visible one only acknowledges loaded rows."""
@@ -146,7 +308,18 @@ class AuthTests(unittest.TestCase):
             self.assertFalse(home & texts())
             self.assertEqual("TEXT CHANNELS" in texts(), not group)
             self.assertEqual("Chat" in texts(), group)
+            self.assertTrue(w.member_panel.isVisible())
+            self.assertGreater(w.member_panel.mapToGlobal(w.member_panel.rect().topLeft()).x(),
+                               w.timeline.mapToGlobal(w.timeline.rect().topRight()).x())
+            width = w.timeline.width()
             self.click("Members  ·  1")
+            self.assertEqual(w.state.page, "channel")
+            self.assertFalse(w.member_panel.isVisible())
+            self.assertGreater(w.timeline.width(), width)
+            self.click("Members  ·  1")
+            self.assertTrue(w.member_panel.isVisible())
+            self.click("Manage members")
+            self.assertEqual(w.state.page, "members")
             self.assertFalse(home & texts())
             self.click("S4")
             self.assertTrue(home <= texts())

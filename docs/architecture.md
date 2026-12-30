@@ -187,7 +187,7 @@ See the [social action reference](../server4/docs/phase4.md) for the operation n
 
 **Operator access.** [Migration 004](../server4/migrations/004_account_controls.sql) adds persistent keyed ban lookups and an encrypted operator audit. The service serializes account changes with final login. Session termination checks the current connection reference, so a selected session cannot silently target its replacement. See [operator workflow](../server4/README.md#deployment-and-users).
 
-**Schema and startup.** The maintainer applies versioned SQL separately with a schema owner. The service does not migrate the live database on startup. The launcher tests a staged copy in a disposable PostgreSQL cluster before replacing the installed directory. It retains the previous directory. A code rollback and a database restore are different operations. Verify schema compatibility and backups before either.
+**Schema and startup.** The SSH operator can approve a verified backup and versioned SQL in the Migrations tab or during deployment and release review. The service does not migrate the live database on startup. The launcher tests a staged copy in a disposable PostgreSQL cluster before replacing the installed directory. It retains the previous directory. A code rollback and a database restore are different operations. Verify schema compatibility and backups before either.
 
 **Management.** The [Windows operator app](../server4/README.md#windows-control-panel) runs a fixed probe through authenticated SSH. The private Unix socket returns live presence from the service process. Ubuntu counters cover the whole VPS. Neither presence nor administration uses a new public endpoint.
 
@@ -208,7 +208,7 @@ The [control panel](../server_panel.py) checks SSH access before displaying the 
 | [Back up](../tools/panel_backups.py) | PostgreSQL on Ubuntu | Confirm creation, then verify the encrypted archive. Existing archives can be checked independently. |
 | [Publish](../tools/panel_release.py) | Latest pushed commit on `dev-build` | Test and build in a temporary checkout, sign the manifest and review migration differences before publishing. |
 
-For example, an uncommitted change to the client can be present in a local test and absent from the published executable. Check the commit shown under Releases. A migration mismatch blocks server installation but allows client publication after an extra confirmation. Neither action applies SQL automatically.
+For example, an uncommitted change to the client can be present in a local test and absent from the published executable. Check the commit shown under Releases. The [database workflow](../tools/panel_migrations.py) offers a verified backup, pending migrations and grants with one explicit approval. Pending SQL or missing privileges stop the workflow if declined. Remaining differences between working, installed and published files require separate review. SQL commits independently of the later installation or publication decision.
 
 If the service fails to start, the installer attempts to restore the previous code. Database recovery is separate. Keep recovery keys and an archive off the VPS and rehearse a restore in isolation. Archive verification alone cannot establish that a restored application can read its data.
 

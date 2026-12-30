@@ -18,7 +18,8 @@ from PyQt6.QtWidgets import QApplication, QLineEdit, QWidget
 
 from client import updates
 from tools import panel_backups as backups, panel_release as api
-from tools.panel_managers import Releases
+from tools.panel_managers import Releases, Backups
+from tools.panel_migrations import Migrations, database_task, project_sql
 
 
 class ManagerTests(unittest.TestCase):
@@ -53,6 +54,7 @@ class ManagerTests(unittest.TestCase):
             archive.writestr("client/__init__.py", '__version__ = "0.2.4"')
             archive.writestr("server4/config.json", '{"minimum_client_version":"0.2.4"}')
             archive.writestr("server4/migrations/001_init.sql", "fixture")
+            archive.writestr("tools/social_grants.sql", "fixture grants")
 
         def execute(args: list, **kw) -> object:
             """Do not run any external commands."""
@@ -89,6 +91,118 @@ class ManagerTests(unittest.TestCase):
                 tab.display(task, {"issues": issues})
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["issues"], issues)
+        app.processEvents()
+
+    def test_database_flow(self) -> None:
+        """Never resume the caller on cancellation, errors or an incomplete upgrade."""
+        app = QApplication.instance() or QApplication([])
+        source = QWidget()
+        source.folder = QLineEdit()
+        source.pick = lambda: None
+        tab = Migrations(source)
+        calls, ready = [], []
+        tab.requested.connect(calls.append)
+        tab.ready.connect(ready.append)
+        task = dict(kind="database", flow="deploy", bundle=b"tested")
+        plan = dict(hashes={"005.sql": "a"}, pending=["005.sql"], grants_needed=True)
+        result = dict(plan=plan, label="test")
+        with patch("tools.panel_migrations.review_sql", side_effect=[False, True]):
+            tab.display(task, result)
+            self.assertFalse(calls)
+            tab.display(task, result)
+        self.assertEqual(calls, [dict(task, approved=plan)])
+        tab.display(calls[0], {"error": "failed"})
+        tab.display(calls[0], result)
+        self.assertFalse(ready)
+        tab.display(calls[0], dict(result, plan=dict(plan, pending=[], grants_needed=False)))
+        self.assertEqual(ready, calls)
+        app.processEvents()
+
+    def test_pinned_sql(self) -> None:
+        """Deployment and release use their snapshots even if local files change."""
+        from run_server import bundle, ROOT
+        payload = bundle(ROOT)
+        source = project_sql(ROOT)
+        task = dict(flow="deploy", bundle=payload)
+        with patch.object(api, "remote", return_value={"plan": {}}) as remote:
+            self.assertEqual(database_task(task)["source"], source)
+            package = api.Build(self.root, "1.2.3", "0.2.4", self.sha, "digest", {}, source)
+            task = dict(flow="release", release={"build": package})
+            with patch.object(api, "candidate", side_effect=[self.sha, "b" * 40]):
+                self.assertEqual(database_task(task)["source"], source)
+                with self.assertRaises(api.Notice):
+                    database_task(dict(task, approved={}))
+            self.assertEqual(remote.call_count, 2)
+
+    def test_panel_routes(self) -> None:
+        """Route both entry points through checks and preserve each final decision."""
+        from server_panel import Panel
+
+        app = QApplication.instance() or QApplication([])
+        with patch.object(Panel, "submit") as submit:
+            panel = Panel()
+            panel.deployment.tested = b"tested"
+            panel.deployment.deploy.setEnabled(True)
+            submit.reset_mock()
+            panel.deployment.deploy.click()
+            submit.assert_called_once_with("review_deploy")
+            panel.releases.package = self.artifact(self.root)
+            panel.releases.inspect()
+            task = submit.call_args.args[1]
+            self.assertEqual(task["flow"], "release")
+            self.assertEqual(task["kind"], "database")
+            submit.reset_mock()
+            panel.resume_workflow(task)
+            submit.assert_called_once_with("manage", task["release"])
+            submit.reset_mock()
+            with patch("tools.panel_admin.confirm", return_value=False) as confirm:
+                panel.resume_workflow(dict(flow="deploy", bundle=panel.deployment.tested))
+                confirm.assert_called_once()
+                submit.assert_not_called()
+            panel.deleteLater()
+        app.processEvents()
+
+    def test_close_during_poll(self) -> None:
+        """A hidden panel should exit after its final read-only status poll."""
+        from unittest.mock import Mock
+        from server_panel import Panel
+
+        app = QApplication.instance() or QApplication([])
+        with patch.object(Panel, "submit"), patch.object(QApplication, "quit") as quit_panel:
+            panel = Panel()
+            panel.show()
+            panel.job = Mock(action="status")
+            panel.close()
+            self.assertTrue(panel.closing)
+            panel.finish()
+            quit_panel.assert_called_once()
+            panel.deleteLater()
+        app.processEvents()
+
+    def test_backup_gate(self) -> None:
+        """A missing backup or changed approval cannot run the transaction."""
+        from run_server import ROOT
+        source = project_sql(ROOT)
+        with patch.object(backups, "schema", return_value=dict(ids=[1, 2, 3, 4], files={})), \
+                patch.object(backups, "create_backup", side_effect=ValueError), patch.object(backups, "psql") as sql:
+            task = dict(source=source, approved=backups.plan(source))
+            self.assertEqual(backups.apply_plan(task)["error"], "backup_failed")
+            source["grants"] += "\n"
+            self.assertEqual(backups.apply_plan(task)["error"], "changed")
+            sql.assert_not_called()
+            source["files"]["005_other.sql"] = "invalid"
+            with self.assertRaises(ValueError):
+                backups.plan(source)
+
+    def test_cleanup_cancel(self) -> None:
+        """A preview or dismissed confirmation never authorizes a deletion."""
+        app = QApplication.instance() or QApplication([])
+        tab = Backups()
+        calls = []
+        tab.requested.connect(calls.append)
+        with patch("tools.panel_managers.QMessageBox.exec", return_value=0):
+            tab.display(dict(days=30, candidates=[["archive.s4bak", 1, 2, 3]]))
+        self.assertFalse(calls)
         app.processEvents()
 
     def test_draft(self) -> None:

@@ -14,7 +14,8 @@ from run_server import ROOT
 from tools.panel_ssh import release, request
 from tools.panel_admin import Deployment, Users
 from tools.panel_views import Views
-from tools.panel_managers import Backups, Releases, perform
+from tools.panel_managers import BACKUP_TASKS, Backups, Releases, perform
+from tools.panel_migrations import Migrations
 from tools.panel_release import Notice
 from tools.panel_git_view import GitView
 from tools import panel_git
@@ -70,7 +71,7 @@ class Operation(QThread):
                     self.result = {"error": str(error)}
                 except Exception:
                     self.result = {"error": "Operation not confirmed. Check connectivity, permissions and project setup."}
-                if self.command["kind"] in ("build", "backup", "verify", "publish"):
+                if self.command["kind"] in ("build", "backup", "verify", "publish", "database", "prune"):
                     self.report = None
                     self.report = request()
             elif self.action in ("test", "deploy"):
@@ -152,11 +153,14 @@ class Panel(QWidget):
         self.views.addTab(self.git, "Git")
         self.git.requested.connect(lambda task: self.submit("manage", {"kind": "git", "task": task}))
         self.views.addTab(self.deployment, "Deployment")
+        self.migrations = Migrations(self.deployment)
+        self.views.addTab(self.migrations, "Migrations")
+        self.migrations.ready.connect(self.resume_workflow)
         self.backups = Backups()
         self.releases = Releases(self.deployment)
         self.views.addTab(self.backups, "Backups")
         self.views.addTab(self.releases, "Releases")
-        for page_widget in (self.backups, self.releases):
+        for page_widget in (self.backups, self.releases, self.migrations):
             page_widget.requested.connect(lambda task: self.submit("manage", task))
         self.accounts.requested.connect(lambda data: self.submit("status", data))
         self.deployment.requested.connect(self.submit)
@@ -209,10 +213,23 @@ class Panel(QWidget):
                 self.git.refresh()
             if self.views.currentWidget() == self.backups and not self.job:
                 self.submit("manage", {"kind": "backups"})
+            if self.views.currentWidget() == self.migrations and not self.job and self.deployment.folder.text():
+                self.migrations.scan()
+
+    def resume_workflow(self, task: dict) -> None:
+        """Keep publication and server replacement behind their own confirmations."""
+        if task["flow"] == "deploy" and task["bundle"] is self.deployment.tested:
+            self.deployment.install()
+        elif task["flow"] == "release" and task["release"]["build"] is self.releases.package:
+            self.submit("manage", task["release"])
 
     def submit(self, action: str = "status", command: dict | None = None) -> None:
         """Do not overlap polling, start and stop operations."""
         if self.closing:
+            return
+        if action == "review_deploy":
+            if self.deployment.tested:
+                self.submit("manage", dict(kind="database", flow="deploy", bundle=self.deployment.tested))
             return
         if self.job:
             if command is not None or action != "status":
@@ -224,16 +241,26 @@ class Panel(QWidget):
         if action == "manage":
             kind = command["kind"]
             messages = {"backups": "Reading backup list…", "backup": "Creating and verifying encrypted backup…",
+                        "preview_cleanup": "Checking eligible backups…", "prune": "Verifying newest backup before cleanup…",
                         "verify": "Checking backup integrity…", "build": "Testing, building and signing locally…",
                         "review": "Checking GitHub and database migrations…", "publish": "Publishing approved release…"}
             if kind == "git":
                 self.git.note.setText("Checking Git state…")
-            elif kind in ("backups", "backup", "verify"):
+            elif kind == "database":
+                status = ("Creating verified backup, applying SQL and checking grants…" if "approved" in command
+                          else "Checking server4_dev migrations and grants…")
+                self.migrations.report.setPlainText(status)
+                if command["flow"] == "release":
+                    self.releases.status.setPlainText(status)
+                elif command["flow"] == "deploy":
+                    self.deployment.report.appendPlainText(status)
+            elif kind in BACKUP_TASKS:
                 self.backups.status.setText(messages[kind])
             else:
                 self.releases.status.setPlainText(messages[kind])
         self.git.setEnabled(action == "status")
         self.backups.setEnabled(action == "status")
+        self.migrations.setEnabled(action == "status")
         self.releases.setEnabled(action == "status")
         if action in ("test", "deploy"):
             self.deployment.report.setPlainText("Running isolated tests on Ubuntu…")
@@ -255,11 +282,14 @@ class Panel(QWidget):
         job, self.job = self.job, None
         job.deleteLater()
         if self.closing:
-            self.close()
+            # The window was hidden during a status poll, so closing it again
+            # may never trigger Qt's lastWindowClosed signal.
+            QApplication.quit()
             return
         self.refresh.setEnabled(True)
         self.git.setEnabled(True)
         self.backups.setEnabled(True)
+        self.migrations.setEnabled(True)
         self.releases.setEnabled(True)
         self.accounts.setEnabled(True)
         self.deployment.setEnabled(True)
@@ -282,7 +312,15 @@ class Panel(QWidget):
         if job.action == "manage":
             if job.command["kind"] == "git":
                 self.git.display(job.command["task"], job.result)
-            elif job.command["kind"] in ("backup", "backups", "verify"):
+            elif job.command["kind"] == "database":
+                self.migrations.display(job.command, job.result)
+                if not self.job:
+                    report = self.migrations.report.toPlainText()
+                    if job.command["flow"] == "release":
+                        self.releases.status.setPlainText(report)
+                    elif job.command["flow"] == "deploy":
+                        self.deployment.report.appendPlainText(report)
+            elif job.command["kind"] in BACKUP_TASKS:
                 if "error" in job.result:
                     self.backups.status.setText(job.result["error"])
                 else:

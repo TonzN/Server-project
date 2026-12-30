@@ -29,7 +29,7 @@ private `.logs/online.sock` (0600). Connection and Login tabs share random
 per-connection references. Messages and Warnings filter the same recent 800
 events. The VPS tab computes rates between polls on the Ubuntu default interface.
 CPU, memory, disk and network are VPS-wide. History lives in the running panel.
-Apply migrations 001–004 and the updated grants before running Server 4 with 0.2.4.
+The development backend requires migrations 001–006. For an existing 004 installation, back up first, then apply [005_space_icons.sql](migrations/005_space_icons.sql), [006_profile_images.sql](migrations/006_profile_images.sql) and [social_grants.sql](../tools/social_grants.sql) as schema owner before installing this code. The new grants allow channel name updates and access to the profile image table. Deploy the backend before publishing the new client. Icons use Base64 text so older server code can still serialize space rows after a rollback.
 
 ## Git
 
@@ -37,19 +37,27 @@ The Git tab shares the selected project root with Deployment. Review each diff a
 
 **Push to dev-build** fetches the project branch, shows outgoing commit subjects and checks the range again before pushing. It never force-pushes, merges or deploys code. Both origin URLs must match the project's HTTPS URL. Run `python -m unittest tools.test_panel_git -v` for local Git tests.
 
+## Migrations
+
+Select a trusted checkout and choose **Check database**. Review pending files and effective table and column grants for server4_app. **Review and apply** creates a verified encrypted backup, runs the pending migrations and grants in one transaction and verifies the ledger and permissions. **Reapply grants** uses the same backup gate. A grant refresh adds the listed permissions and does not revoke extra privileges.
+
+Deployment uses the tested archive. Release review uses SQL from the pushed build commit. Both pause for database approval when necessary. Inspect SQL with **Show Details**. The helper runs privileged SQL through SSH on server4_dev. Only approve trusted code. It expects an existing contiguous migration ledger, numbered SQL with BEGIN and COMMIT, one matching version insert, supported table/index DDL and the project's GRANT format. Changed installed SQL, gaps and unsupported formats block the workflow. Existing installations have no historical ledger of SQL hashes, so matching IDs alone cannot detect manual schema edits.
+
+Changes commit before the separate installation or publication confirmation. Backups are consistent snapshots while the application may continue accepting writes. Use a maintenance window for incompatible changes. A lost connection requires a fresh database check before retrying.
+
 ## Backups and releases
 
-**Backups** creates PostgreSQL custom archives on Ubuntu, encrypts new files with AES-256-GCM and verifies each file before listing it. Verification authenticates encrypted archives and reads the full dump with pg_restore without applying it. Legacy dumps remain in their original format. The panel has no automatic retention or restore action.
+**Backups** creates PostgreSQL custom archives on Ubuntu, encrypts new files with AES-256-GCM and verifies each file before listing it. Verification authenticates encrypted archives and reads the full dump with pg_restore without applying it. Legacy dumps remain in their original format. Preview cleanup uses a configurable age in days, protects the newest three managed archives and requires explicit confirmation. There is no scheduled deletion or restore action.
 
 Store off-host copies of the archives from `~/.local/state/server4/backups`. Secure the separate `~/.config/server4/backup.key` created at first backup and preserve `positions.key` independently. The database dump does not contain these keys or PostgreSQL cluster roles. Rehearse recovery against a disposable database.
 
-[Windows releases](../client/README.md#build-and-publish-on-windows) compare migration IDs and SQL files before publication. Checks cannot detect unrecorded manual schema changes. Neither the backup action nor publishing applies migrations.
+[Windows releases](../client/README.md#build-and-publish-on-windows) compare migration IDs and SQL files before publication. Checks cannot detect unrecorded manual schema changes. A separate database approval is required before applying SQL. Publishing never installs server code.
 
 ## Deployment and Users
 
 Choose the trusted local repository root under **Deployment**. **Run tests** snapshots the server, migrations, selected client modules, tests and tools, including uncommitted files. Test data runs in a disposable PostgreSQL cluster. Uploaded Python runs as the Ubuntu operator, so only select trusted code. The displayed bundle identifier is a shortened SHA-256 digest.
 
-**Deploy tested build** re-tests the same in-memory archive. Later local changes require another test. The installer compares migration IDs with server4_dev before stopping the service. Apply missing migrations separately after backup. The installer retains the previous directory, preserves server-managed state, restarts the service and checks that its PID owns the listener twice. A failed start attempts to restore the previous code and running state. A code rollback never reverts SQL. Verify WSS independently.
+**Deploy tested build** re-tests the same in-memory archive. Later local changes require another test. The installer compares migration IDs with server4_dev before stopping the service. The panel offers a database update before the installation confirmation. The installer retains the previous directory, preserves server-managed state, restarts the service and checks that its PID owns the listener twice. A failed start attempts to restore the previous code and running state. A code rollback never reverts SQL. Verify WSS independently.
 
 **Users** requires a running Server 4. The private owner-only operator socket lists username, ID, global role, ban status and session reference. A ban disconnects the current session and persists until lifted. End session leaves future sign-ins enabled. Changes are audited with encrypted target and operation fields. Losing the read-position master key also breaks ban lookups and audit recovery, so preserve it securely. Basic and admin are account labels. Neither grants SSH privileges or changes space membership.
 

@@ -15,6 +15,8 @@ SECTIONS = {
         "social_pages": "Samtidige forespørsler og sideinndeling",
         "client_state": "Sene svar og trukket tilgang ryddes fra klienten",
         "friend_flow": "Venneforespørsler, varsler og meldinger uten nett",
+        "space_settings": "Serverbilder, navn, kanalroller og tilstedeværelse",
+        "profile_images": "Profilbilder og tilgang ved endret vennskap og medlemskap",
         "space_access": "Invitasjoner, roller og tilgang til kanalhistorikk",
         "social_identity": "Økt, inndata og varig gruppemedlemskap",
     },

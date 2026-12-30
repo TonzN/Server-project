@@ -1,19 +1,19 @@
 """Desktop views and user actions for the social client."""
-from datetime import datetime
 from functools import partial
 from pathlib import Path
 import sys
 
-from PyQt6.QtCore import QSettings, Qt, QThread, QTimer
+from PyQt6.QtCore import QSettings, QSize, Qt, QThread, QTimer
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QInputDialog, QLineEdit, QMainWindow,
-                             QMessageBox, QPushButton, QSystemTrayIcon, QWidget)
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QInputDialog, QLabel, QLineEdit, QMainWindow,
+                             QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QWidget)
 
 from client import __version__, updates
-from client.message_actions import DeleteDialog, message_menu
+from client.message_actions import DeleteDialog, InlineEdit, message_card, message_menu
 from client.state import State
 from client.transport import ENDPOINT
-from client.widgets import STYLE, button, card, label, panel, scroll
+from client.widgets import (STYLE, Composer, button, card, decode_icon, encode_icon, label,
+                            panel, pick_emoji, profile_avatar, scroll)
 from client.worker import Worker
 
 ERRORS = {
@@ -151,6 +151,14 @@ class Window(QMainWindow):
         self.registering = register
         self.state = None
         self.drafts = {}
+        self.editor = None
+        self.collapsed = set()
+        self.versions = {}
+        self.profile_images = {}
+        self.fetching_profiles = False
+        self.supports_profiles = False
+        self.icons = {}
+        self.fetching_icon = None
         root, layout = panel("canvas", padding=36)
         self.setCentralWidget(root)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -285,6 +293,7 @@ class Window(QMainWindow):
         elif event == "ready":
             self.registering = None
             self.state.update(info)
+            self.update_profiles(info)
             self.poll.start()
             self.read_timer.start()
             self.render()
@@ -294,6 +303,17 @@ class Window(QMainWindow):
             if not self.refresh.isActive():
                 self.refresh.start()
         elif event == "denied":
+            if info["op"] == "get_avatars":
+                self.fetching_profiles = False
+                return
+            if info["op"] == "get_icon":
+                self.fetching_icon = None
+                return
+            if (info["op"] == "edit" and self.editor and info.get("generation") == self.state.generation
+                    and info.get("editing") == self.editor.message["id"]):
+                self.editor.setReadOnly(False)
+                self.show_posts(False)
+                self.editor.setFocus()
             if info["op"] == "mark_read":
                 self.pending_read = None
             self.notice(ERRORS.get(info["code"], "Could not complete that action."))
@@ -308,10 +328,28 @@ class Window(QMainWindow):
     def reply(self, info: dict) -> None:
         """Apply acknowledgements only to the conversation that requested them."""
         op, data = info["op"], info["data"]
-        if op == "sync":
+        if op == "get_avatars":
+            self.fetching_profiles = False
+            for name, (version, image) in data["avatars"].items():
+                if self.versions.get(name) == version:
+                    self.profile_images[name] = decode_icon(image, 24).pixmap(34, 34)
+            if data["avatars"]:
+                self.paint_profiles()
+        elif op == "get_icon":
+            key = self.fetching_icon
+            self.fetching_icon = None
+            if key in self.tiles and key[1] == data.get("icon_version"):
+                try:
+                    self.icons[key] = decode_icon(data.get("icon"))
+                except ValueError:
+                    return
+            self.refresh_icons()
+        elif op == "sync":
             old = (self.state.links, self.state.spaces, self.state.invites)
+            had_picture = self.state.user in self.versions
             previous, requests = self.state.unread, self.state.requests()
             self.state.update(data)
+            self.update_profiles(data)
             visible = self.state.stream() if self.at_end() else ""
             incoming = any(key != visible and last > previous.get(key, [0, 0])[1]
                            for key, (_, last) in self.state.unread.items())
@@ -320,16 +358,30 @@ class Window(QMainWindow):
             elif incoming:
                 self.notify("New message")
             self.update_badges()
-            if old != (self.state.links, self.state.spaces, self.state.invites):
+            picture_changed = self.state.page == "settings" and had_picture != (self.state.user in self.versions)
+            if picture_changed or old != (self.state.links, self.state.spaces, self.state.invites):
+                position = None
+                if self.state.stream() and self.state.posts:
+                    bar = self.timeline.verticalScrollBar()
+                    if bar.value() < bar.maximum():
+                        position = bar.value()
                 self.render()
-            elif self.state.page in ("channel", "global", "dm"):
-                self.load()
+                if position is not None:
+                    self.timeline.verticalScrollBar().setValue(position)
+            else:
+                self.refresh_icons()
+                self.paint_profiles()
+                if self.state.page in ("channel", "global", "dm"):
+                    self.load()
         elif op == "mark_read":
             self.last_read[info["stream"]] = info["mid"]
             self.pending_read = None
             self.sync()
         elif op in ("edit", "delete"):
             if info["generation"] == self.state.generation:
+                if op == "edit" and self.editor and info.get("editing") == self.editor.message["id"]:
+                    self.editor.setReadOnly(False)
+                    self.cancel_edit()
                 self.reload_change(data)
             self.sync()
         elif op in ("history", "global_history"):
@@ -388,7 +440,11 @@ class Window(QMainWindow):
         for widget, title, keys, small in self.badges:
             count = sum(self.state.unread.get(k, [0])[0] for k in keys)
             suffix = (" •" if small else f"  ·  {count}") if count else ""
-            widget.setText(title + suffix)
+            if small and not widget.icon().isNull():
+                widget.setText("")
+                widget.setStyleSheet("border: 2px solid #67dec1;" if count else "")
+            else:
+                widget.setText(title + suffix)
 
     def navigate(self, page: str, **values: object) -> None:
         """Select a list, a friend or a channel."""
@@ -411,12 +467,151 @@ class Window(QMainWindow):
         if QMessageBox.question(self, "Confirm", title) == QMessageBox.StandardButton.Yes and self.worker:
             self.change(op, **values)
 
+    def update_profiles(self, data: dict) -> None:
+        """Drop previously visible photos when permission or revision changes."""
+        self.supports_profiles = "avatars" in data
+        versions = data.get("avatars", {})
+        self.profile_images = {name: image for name, image in self.profile_images.items()
+                               if versions.get(name) == self.versions.get(name)}
+        self.versions = versions
+
+    def paint_profiles(self) -> None:
+        """Reuse one image per account and fetch visible missing photos in bounded batches."""
+        missing = {}
+        for avatar in self.findChildren(QLabel, "avatar"):
+            name = avatar.property("profileName")
+            if not name:
+                continue
+            if name in self.profile_images:
+                avatar.setPixmap(self.profile_images[name])
+            else:
+                avatar.setText(name[:2].upper())
+                if name in self.versions:
+                    missing[name] = None
+        if missing and not self.fetching_profiles:
+            self.fetching_profiles = True
+            self.worker.submit("get_avatars", {"names": list(missing)[:12]})
+
+    def refresh_icons(self) -> None:
+        """Fetch one missing revision at a time and forget inaccessible images."""
+        self.icons = {key: icon for key, icon in self.icons.items() if key in self.tiles}
+        for key, tile in self.tiles.items():
+            if key in self.icons:
+                tile.setIcon(self.icons[key])
+                tile.setIconSize(QSize(40, 40))
+            elif not self.fetching_icon:
+                self.fetching_icon = key
+                self.worker.submit("get_icon", {"space": key[0]})
+        self.update_badges()
+
+    def choose_icon(self, sid: int | None = None) -> None:
+        """Read the selected file only on this PC and preview its square crop."""
+        session = self.state
+        path, _ = QFileDialog.getOpenFileName(self, "Choose image", "", "Images (*.png *.jpg *.jpeg *.webp)")
+        if not path or self.state is not session:
+            return
+        try:
+            encoded = encode_icon(path)
+        except ValueError:
+            self.notice("Choose a valid PNG, JPEG or WebP up to 24 megapixels.")
+            return
+        check = QMessageBox(self)
+        check.setWindowTitle("Server image" if sid else "Profile picture")
+        check.setText("Use this image for everyone in the server?" if sid else
+                      "Share this picture with friends and people in your groups and servers?")
+        check.setIconPixmap(decode_icon(encoded, 14 if sid else 24).pixmap(48, 48))
+        check.setStandardButtons(QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel)
+        if check.exec() == QMessageBox.StandardButton.Save and self.state is session:
+            if sid is None:
+                self.change("set_avatar", icon=encoded)
+            else:
+                self.change("set_icon", space=sid, icon=encoded)
+
+    def rename(self, sid: int, target: dict, title: str, channel: bool = False) -> None:
+        """Rename by stable ID so history and read positions stay attached."""
+        session = self.state
+        text, ok = QInputDialog.getText(self, title, "Name (1–64 characters)", text=target["name"])
+        if not ok or self.state is not session or text.strip() == target["name"]:
+            return
+        if not 1 <= len(text.strip()) <= 64:
+            self.notice("Enter between 1 and 64 characters.")
+        elif channel:
+            self.change("rename_channel", space=sid, channel=target["id"], name=text.strip())
+        else:
+            self.change("rename_space", space=sid, name=text.strip())
+
+    def space_options(self, space: dict) -> QPushButton:
+        """Expose only actions available to this role in this community."""
+        sid = space["id"]
+        server = space["kind"] == "server"
+        title = "Server settings" if server else "Group settings"
+        control = QPushButton(title)
+        control.setObjectName("nav")
+        menu = QMenu(control)
+        if space["role"] == "owner":
+            name = "Rename server" if server else "Rename group"
+            menu.addAction(name, partial(self.rename, sid, space, name))
+            if server:
+                menu.addAction("Choose server image…", partial(self.choose_icon, sid))
+                if space.get("icon_version"):
+                    menu.addAction("Remove server image", partial(self.confirm, "Remove server image?",
+                                                                  "set_icon", space=sid, icon=None))
+        if server:
+            channels = menu.addMenu("Rename channel")
+            for channel in space["channels"]:
+                channels.addAction("# " + channel["name"].replace("&", "&&"),
+                                   partial(self.rename, sid, channel, "Rename channel", True))
+        control.setMenu(menu)
+        return control
+
+    def member_list(self, space: dict) -> QWidget:
+        """Keep the roster scrollable and the management action pinned on the right."""
+        sid, members = space["id"], space["members"]
+        listing, column = panel("memberList", padding=9)
+        listing.setFixedWidth(218)
+        content, rows = panel()
+        rows.setSpacing(2)
+        sections = [("owner", "OWNER"), ("admin", "ADMINISTRATORS"), ("member", "MEMBERS")]
+        if space["kind"] == "group":
+            sections = [("", "MEMBERS")]
+        for role, title in sections:
+            group = [m for m in members if not role or m["role"] == role]
+            if not group:
+                continue
+            heading = label(f"{title}  ·  {len(group)}", "section")
+            heading.setContentsMargins(5, 12, 0, 4)
+            rows.addWidget(heading)
+            for member in sorted(group, key=lambda m: (not m.get("online"), m["name"].casefold())):
+                row, fields = panel("memberRow", horizontal=True, padding=4)
+                fields.addWidget(profile_avatar(member["name"], member.get("online")))
+                style = "muted" if member.get("online") is False else ""
+                fields.addWidget(label(member["name"], style), 1)
+                row.setToolTip(ROLES[member["role"]])
+                rows.addWidget(row)
+        rows.addStretch()
+        column.addWidget(scroll(content), 1)
+        column.addWidget(button("Manage members" if space["role"] != "member" else "Member details",
+                                partial(self.navigate, "members", space=sid, back=self.state.target["channel"])))
+        listing.setHidden(sid in self.collapsed)
+        return listing
+
+    def toggle_members(self, sid: int) -> None:
+        """Toggle the right roster without rebuilding the chat or its drafts."""
+        self.collapsed.symmetric_difference_update({sid})
+        self.member_panel.setHidden(sid in self.collapsed)
+
     def render(self) -> None:
         """Compose persistent navigation and the active view."""
         s = self.state
         space = s.space()
         root, layout = panel("canvas", True)
         layout.setSpacing(0)
+        editing = self.editor and self.editor.hasFocus()
+        if self.editor:
+            if self.editor.generation == s.generation:
+                self.editor.setParent(self)
+            else:
+                self.editor = None
         self.setCentralWidget(root)
         rail, icons = panel("rail", padding=10)
         rail.setFixedWidth(70)
@@ -424,6 +619,7 @@ class Window(QMainWindow):
         home.setFixedSize(48, 48)
         home.setToolTip("Home")
         self.badges = []
+        self.tiles = {}
         self.group_keys = [f"channel:{c['id']}" for g in s.spaces if g["kind"] == "group" for c in g["channels"]]
         home_keys = ["global"] + self.group_keys + ["dm:" + f["name"] for f in s.links]
         icons.addWidget(self.badge(home, home_keys, True))
@@ -434,7 +630,11 @@ class Window(QMainWindow):
                               "active" if item == space else "tile")
                 tile.setToolTip("Server · " + item["name"].replace("<", "‹"))
                 tile.setFixedSize(48, 48)
+                if item.get("icon_version"):
+                    self.tiles[item["id"], item["icon_version"]] = tile
+                    tile.setAccessibleName(item["name"])
                 icons.addWidget(self.badge(tile, [f"channel:{c['id']}" for c in item["channels"]], True))
+        self.refresh_icons()
         plus = button("+", partial(self.ask, "create", "name", "New server", kind="server"), "tile")
         plus.setFixedSize(48, 48)
         plus.setToolTip("Create server")
@@ -447,6 +647,9 @@ class Window(QMainWindow):
         sidebar.setFixedWidth(222)
         layout.addWidget(sidebar)
         side.addWidget(label(space["name"] if space else "SuperApp", "brand"))
+        if space and "icon_version" in space and (
+                space["role"] == "owner" or (space["kind"] == "server" and space["role"] == "admin")):
+            side.addWidget(self.space_options(space))
         side.addSpacing(12)
         listing, items = panel()
         if space and space["kind"] == "server":
@@ -461,10 +664,6 @@ class Window(QMainWindow):
             items.addWidget(self.badge(button("Chat", partial(self.navigate, "channel", channel=space["channels"][0]["id"]),
                                    "selected" if s.page == "channel" else "nav"),
                                        [f"channel:{space['channels'][0]['id']}"]))
-            items.addSpacing(10)
-            items.addWidget(label(f"MEMBERS  ·  {len(space['members'])}", "section"))
-            for member in space["members"]:
-                items.addWidget(label(member["name"]))
         else:
             count = len(s.invites) + sum(not f["accepted"] and not f["outgoing"] for f in s.links)
             for key, title in [("friends", "Friends"), ("requests", f"Requests   ·   {count}"),
@@ -485,19 +684,28 @@ class Window(QMainWindow):
         if not space:
             side.addWidget(button("Settings", partial(self.navigate, "settings"), "nav"))
         main, self.body = panel(padding=22)
+        if space and s.page == "channel":
+            self.body.setContentsMargins(16, 10, 0, 0)
+            self.body.setSpacing(0)
         layout.addWidget(main, 1)
         self.alert = label("", "error")
         self.alert.hide()
         self.body.addWidget(self.alert)
         if s.page in ("dm", "channel", "global"):
             self.chat(space)
+            if editing and self.editor:
+                self.editor.setFocus()
+                self.timeline.ensureWidgetVisible(self.editor)
         else:
             self.lists()
         self.update_badges()
+        self.paint_profiles()
 
     def heading(self, text: str, actions: list) -> None:
         """Place commands beside the active title."""
         header, row = panel(horizontal=True)
+        if self.state.page == "channel":
+            row.setContentsMargins(0, 0, 12, 2)
         row.addWidget(label(text, "title"), 1)
         for action in actions:
             row.addWidget(button(*action))
@@ -532,7 +740,7 @@ class Window(QMainWindow):
                     detail = "Wants to be your friend"
                     actions = [("Accept", partial(self.change, "accept", user=name), "primary"),
                                ("Decline", partial(self.change, "reject", user=name))]
-                rows.addWidget(card(name, detail, actions))
+                rows.addWidget(card(name, detail, actions, profile=True))
             empty = "No pending requests." if requests else "Add a friend using their username."
         elif s.page == "groups":
             self.heading("Group chats", [("+  New group chat", partial(
@@ -565,12 +773,17 @@ class Window(QMainWindow):
                     actions.append((text, partial(self.change, op, space=sid, user=name)))
                 if (role == "owner" and rank != "owner") or (role == "admin" and rank == "member"):
                     actions.append(("Remove", partial(self.confirm, "Remove this member?", "remove", space=sid, user=name), "danger"))
-                rows.addWidget(card(name, ROLES[rank], actions))
+                rows.addWidget(card(name, ROLES[rank], actions, profile=True))
             if role != "owner":
                 rows.addWidget(button("Leave", partial(self.confirm, "Leave this conversation?", "leave", space=sid), "danger"))
         else:
             self.heading("Settings", [])
-            rows.addWidget(card(s.user, "Server 4  ·  " + self.url, [("Log out", self.worker.submit, "danger")]))
+            rows.addWidget(card(s.user, "Server 4  ·  " + self.url, [("Log out", self.worker.submit, "danger")], profile=True))
+            if self.supports_profiles:
+                actions = [("Choose picture", self.choose_icon, "primary")]
+                if s.user in self.versions:
+                    actions.append(("Remove", partial(self.confirm, "Remove profile picture?", "set_avatar", icon=None)))
+                rows.addWidget(card("Profile picture", "Visible to friends and shared group and server members.", actions))
             for key, text in [("compact", "Compact messages"), ("time", "Show timestamps"),
                               ("notifications", "Desktop notifications while SuperApp is in the background")]:
                 box = QCheckBox(text)
@@ -590,16 +803,25 @@ class Window(QMainWindow):
         if space:
             channel = next(c for c in space["channels"] if c["id"] == s.target["channel"])
             title = space["name"] + "   /   # " + channel["name"] if space["kind"] == "server" else space["name"]
-            actions.append((f"Members  ·  {len(space['members'])}", partial(
-                self.navigate, "members", space=space["id"], back=channel["id"])))
+            actions.append((f"Members  ·  {len(space['members'])}", partial(self.toggle_members, space["id"])))
         self.heading(title, actions)
+        content, columns = panel(horizontal=True)
+        columns.setSpacing(0)
+        self.body.addWidget(content, 1)
+        chat, conversation = panel()
+        if space:
+            conversation.setContentsMargins(0, 10, 12, 12)
+        columns.addWidget(chat, 1)
+        if space:
+            self.member_panel = self.member_list(space)
+            columns.addWidget(self.member_panel)
         self.older = button("Load older messages", partial(self.load, True))
         self.older.hide()
-        self.body.addWidget(self.older)
+        conversation.addWidget(self.older)
         self.timeline = scroll(QWidget())
-        self.body.addWidget(self.timeline, 1)
+        conversation.addWidget(self.timeline, 1)
         bottom, row = panel(horizontal=True)
-        self.composer = QLineEdit()
+        self.composer = Composer()
         self.composer.setMaxLength(4000)
         self.composer.setPlaceholderText("Write a message…")
         key = (s.page, tuple(s.target.items()))
@@ -609,8 +831,10 @@ class Window(QMainWindow):
         row.addWidget(self.composer, 1)
         self.send_button = button("Send", self.send, "primary")
         row.addWidget(self.send_button)
-        self.body.addWidget(bottom)
+        conversation.addWidget(bottom)
         self.composer.setFocus()
+        if s.posts:
+            self.show_posts(False)
         self.load()
 
     def send(self) -> None:
@@ -632,24 +856,58 @@ class Window(QMainWindow):
                            changed=info["id"])
 
     def modify(self, op: str, msg: dict) -> None:
-        """Keep a modal dialog bound to its original conversation."""
+        """Bind actions to this conversation and to a currently visible owned post."""
         s = self.state
-        if not s or not any(post is msg for post in s.posts):
+        if not s or msg["author"] != s.user or not any(post is msg for post in s.posts):
             return
         generation = s.generation
-        payload = dict(s.target or {"global": True}, id=msg["id"])
         if op == "edit":
-            text, ok = QInputDialog.getMultiLineText(self, "Edit message", "Message", msg["body"])
-            if not ok or text.strip() == msg["body"]:
+            if self.editor:
+                self.editor.setFocus()
+                self.timeline.ensureWidgetVisible(self.editor)
                 return
-            if not 1 <= len(text.strip()) <= 4000:
-                self.notice("Enter between 1 and 4,000 characters.")
+            self.editor = InlineEdit(msg, generation)
+            self.editor.save.connect(self.save_edit)
+            self.editor.cancel.connect(self.cancel_edit)
+            self.show_posts(False)
+            self.editor.setFocus()
+            self.timeline.ensureWidgetVisible(self.editor)
+        elif op == "delete":
+            dialog = DeleteDialog(self, msg, self.settings.value("time", True, type=bool))
+            self.paint_profiles()
+            confirmed = dialog.exec()
+            dialog.deleteLater()
+            if not confirmed:
                 return
-            payload["body"] = text.strip()
-        elif not DeleteDialog(self, msg).exec():
+            if self.worker and self.state is s and s.generation == generation:
+                self.worker.submit(op, dict(s.target or {"global": True}, id=msg["id"]), generation=generation)
+
+    def cancel_edit(self) -> None:
+        """Restore the message without disturbing the composer draft."""
+        if self.editor and self.editor.isReadOnly():
             return
-        if self.worker and self.state is s and s.generation == generation:
-            self.worker.submit(op, payload, generation=generation)
+        self.editor = None
+        self.notice("")
+        self.show_posts(False)
+        self.composer.setFocus()
+
+    def save_edit(self) -> None:
+        """Keep the draft available until the server accepts the edit."""
+        editor, s = self.editor, self.state
+        if not editor or editor.isReadOnly() or editor.generation != s.generation:
+            return
+        text = editor.toPlainText().strip()
+        if text == editor.message["body"]:
+            self.cancel_edit()
+            return
+        if not 1 <= len(text) <= 4000:
+            self.notice("Enter between 1 and 4,000 characters.")
+            return
+        self.notice("")
+        editor.setReadOnly(True)
+        self.show_posts(False)
+        payload = dict(s.target or {"global": True}, id=editor.message["id"], body=text)
+        self.worker.submit("edit", payload, generation=s.generation, editing=editor.message["id"])
 
     def load(self, older: bool = False) -> None:
         """Fetch one ordered page with a conversation generation."""
@@ -672,28 +930,43 @@ class Window(QMainWindow):
         visible = [p for p in self.state.posts if not p.get("deleted")]
         if not visible:
             rows.addWidget(label("No messages yet. Start the conversation!", "muted"))
+        show_time = self.settings.value("time", True, type=bool)
+        focused = self.editor and self.editor.hasFocus()
+        if self.editor and not any(m["id"] == self.editor.message["id"] for m in visible):
+            self.editor = None
         for msg in visible:
-            line, entry = panel("card", padding=10)
-            entry.setSpacing(4)
-            stamp = ""
-            if msg["sent"] and self.settings.value("time", True, type=bool):
-                stamp = "    ·    " + datetime.fromisoformat(msg["sent"]).astimezone().strftime("%d.%m  %H:%M")
-            own = msg["author"] == self.state.user
-            header, controls = panel(horizontal=True)
-            if msg.get("edited"):
-                stamp += "    ·    Edited"
-            controls.addWidget(label(msg["author"] + stamp, "online" if own else "muted"), 1)
-            entry.addWidget(header)
-            body = label(msg["body"])
-            if own:
-                for part in (line, header, controls.itemAt(0).widget(), body):
-                    part.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-                    part.customContextMenuRequested.connect(partial(message_menu, part, msg, self.modify))
-            body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            entry.addWidget(body)
+            line, entry = message_card(msg, "card", 10, show_time)
+            if self.editor and msg["id"] == self.editor.message["id"]:
+                entry.addWidget(self.editor)
+                if self.editor.isReadOnly():
+                    entry.addWidget(label("Saving…", "muted"))
+                    rows.addWidget(line)
+                    continue
+                actions, row = panel(horizontal=True)
+                picker = button("😊", lambda: pick_emoji(self.editor, picker))
+                picker.setAccessibleName("Choose emoji")
+                picker.setToolTip("Choose emoji")
+                row.addWidget(picker)
+                row.addWidget(label("Shift + Enter for a new line", "muted"), 1)
+                row.addWidget(button("Cancel  ·  Esc", self.cancel_edit))
+                row.addWidget(button("Save  ·  Enter", self.save_edit, "primary"))
+                entry.addWidget(actions)
+            else:
+                body = label(msg["body"])
+                body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                entry.addWidget(body)
+                if msg["author"] == self.state.user:
+                    for part in (line, *line.findChildren(QWidget)):
+                        part.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                        part.customContextMenuRequested.connect(partial(message_menu, part, msg, self.modify))
             rows.addWidget(line)
         rows.addStretch()
         area.setWidget(widget)
+        self.paint_profiles()
+        if self.editor:
+            self.editor.show()
+            if focused:
+                self.editor.setFocus()
         bar.setValue(bar.maximum() - offset if older else (position if offset else bar.maximum()))
 
 

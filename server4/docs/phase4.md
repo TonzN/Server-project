@@ -19,12 +19,30 @@ After [login](authentication.md), send `action="social"` with a unique request t
 | `request`, `accept`, `reject`, `cancel`, `unfriend` | `user` | Change a friendship or pending request |
 | `create` | `name`, `kind` of `group` or `server` | Create a space with its owner and a general channel |
 | `channel` | `space`, `name` | Add a channel to a server |
+| `rename_space` | `space`, `name` | Owner renames a group or server |
+| `rename_channel` | `space`, `channel`, `name` | Owner or admin renames a channel within that server |
+| `set_icon` | `space`, `icon` | Server owner sets an icon or removes it with JSON null |
+| `get_icon` | `space` | Current server member fetches `icon` and `icon_version` |
+| `set_avatar` | `icon` | Set the authenticated account's picture or remove it with JSON null |
+| `get_avatars` | `names` | Fetch pictures for up to 12 usernames, subject to current permissions |
 | `invite`, `revoke`, `remove` | `space`, `user` | Invite a user, revoke a pending invitation or remove a member |
 | `promote`, `demote` | `space`, `user` | Change a member's admin role within the space |
 | `join`, `decline`, `leave` | `space` | Accept or decline an invitation, or leave as a member or admin |
 | `send` | Either `channel` or `user`, plus `body` | Store a private post of up to 4,000 characters |
 | `history` | Either `channel` or `user`, optional `before` | Read up to 50 posts with IDs below the cursor |
 | `global_history` | Optional `before` | Read global chat after joining the global room |
+
+## Space settings and presence
+
+After [migration 005](../migrations/005_space_icons.sql), each joined space in `sync` includes a nullable `icon_version` and each member has an `online` boolean from the active connection registry. Pending invitations do not expose presence or icons. Names accept 1–64 characters. Renaming preserves IDs, history and read positions.
+
+An icon is 48 × 48 RGBA pixels in row order, 9,216 bytes encoded as 12,288 standard Base64 characters. No original image file is sent. The client caches icons in memory by space ID and revision and drops obsolete entries on sync. An absent icon uses the server initials. Emoji are ordinary Unicode text in existing message payloads.
+
+## Personal profile pictures
+
+[Migration 006](../migrations/006_profile_images.sql) stores one current picture per account, using the same pixel format as a server icon. Uploads accept no account selector. Removal clears the pixels and advances the revision. The server sends a refresh hint to current contacts after commit.
+
+`sync.avatars` maps visible usernames with pictures to revision numbers. The result of `get_avatars` contains an `avatars` object mapping each permitted name to an array of revision and Base64 image. Both queries check the authenticated account, accepted friendships and shared memberships. Pending requests and invitations grant no access. Missing or inaccessible pictures are omitted. Clients discard stale revisions on sync and clear the image cache on logout.
 
 ## Example invitation
 

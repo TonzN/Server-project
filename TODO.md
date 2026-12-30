@@ -2,6 +2,11 @@
 
 ## Next development tasks
 
+- [x] Add inline edits, shared message previews, Unicode emoji, member presence, personal profile pictures, server icons and renaming.
+- [x] Align the roster with the right edge and group server members by role.
+- [x] Add reviewed database upgrades, grant repair and confirmed archive cleanup to the panel.
+- [ ] Owner rollout after backup: apply migrations 005 and 006 and updated grants, deploy the backend, then publish the client.
+
 - [x] Document the system paths and [control panel gallery](README.md#server-4-control-panel) with synthetic data.
 
 - [x] Add selective local commits, diff previews and separate reviewed dev-build pushes.

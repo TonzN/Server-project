@@ -41,6 +41,7 @@ def bundle(root: Path) -> bytes:
         archive.write(root / "tools/prepare.py", "tools/prepare.py")
         archive.write(root / "tools/infisical_setup.py", "tools/infisical_setup.py")
         archive.write(root / "tools/server4_schema.sql", "tools/server4_schema.sql")
+        archive.write(root / "tools/social_grants.sql", "tools/social_grants.sql")
     return buffer.getvalue()
 
 

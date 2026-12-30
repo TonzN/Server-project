@@ -4,18 +4,23 @@ from pathlib import Path
 import os
 import re
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
-                             QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QSettings, Qt, pyqtSignal
+from PyQt6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                             QPushButton, QSpinBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from tools.panel_admin import confirm
 from tools import panel_release as api
+from tools.panel_migrations import database_task
+
+BACKUP_TASKS = ("backups", "backup", "verify", "preview_cleanup", "prune")
 
 
 def perform(task: dict) -> dict:
     """Run in the SSH worker after access verification. Only publish on an explicit final request."""
     kind = task["kind"]
-    if kind in ("backups", "backup", "verify"):
+    if kind == "database":
+        return database_task(task)
+    if kind in BACKUP_TASKS:
         return api.remote(task)
     project = Path(task["project"])
     if kind == "build":
@@ -32,7 +37,7 @@ class Backups(QWidget):
     requested = pyqtSignal(dict)
 
     def __init__(self) -> None:
-        """Manage verified backups without restoring or deleting database files."""
+        """Keep retention review separate from archive creation."""
         super().__init__()
         layout = QVBoxLayout(self)
         head = QHBoxLayout()
@@ -57,6 +62,20 @@ class Backups(QWidget):
             self.files.setColumnWidth(column, width)
         self.files.itemSelectionChanged.connect(lambda: self.verify.setEnabled(bool(self.files.selectedItems())))
         layout.addWidget(self.files)
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel("Review encrypted backups older than"))
+        self.settings = QSettings("SuperApp", "Server4Operator")
+        self.days = QSpinBox()
+        self.days.setRange(1, 3650)
+        self.days.setSuffix(" days")
+        self.days.setValue(self.settings.value("backupDays", 30, type=int))
+        self.days.valueChanged.connect(lambda n: self.settings.setValue("backupDays", n))
+        controls.addWidget(self.days)
+        controls.addWidget(QLabel("Always keep the newest three."), 1)
+        cleanup = QPushButton("Preview cleanup…")
+        cleanup.clicked.connect(lambda: self.requested.emit(dict(kind="preview_cleanup", days=self.days.value())))
+        controls.addWidget(cleanup)
+        layout.addLayout(controls)
         self.status = QLabel("Select Refresh list to load archives.")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -81,6 +100,28 @@ class Backups(QWidget):
 
     def display(self, result: dict) -> None:
         """Label legacy files without implying they were encrypted."""
+        if "candidates" in result:
+            candidates = result["candidates"]
+            if not candidates:
+                self.status.setText("No eligible backups. The newest three are always protected.")
+                return
+            total = sum(row[3] for row in candidates)
+            summary = f"{len(candidates)} archives older than {result['days']} days ({total/1048576:.2f} MiB)"
+            self.status.setText(summary)
+            box = QMessageBox(self)
+            box.setWindowTitle("Delete encrypted backups?")
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.setText(summary + "\nThe newest three stay on Ubuntu. Deletion cannot be undone.\n\n"
+                        + "\n".join(row[0] for row in candidates[:6]))
+            if len(candidates) > 6:
+                box.setInformativeText("Show Details to review the full list.")
+                box.setDetailedText("\n".join(row[0] for row in candidates))
+            remove = box.addButton("Delete reviewed archives", QMessageBox.ButtonRole.DestructiveRole)
+            box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+            box.exec()
+            if box.clickedButton() == remove:
+                self.requested.emit(dict(kind="prune", days=result["days"], approved=candidates))
+            return
         self.files.clear()
         checked = result["verified"]
         for row in result["rows"]:
@@ -90,6 +131,8 @@ class Backups(QWidget):
             if row["file"] == checked:
                 self.files.setCurrentItem(item)
         self.status.setText("Verified " + checked if checked else f"{len(result['rows'])} archives on Ubuntu")
+        if result.get("removed"):
+            self.status.setText(f"Deleted {result['removed']} approved backups. {len(result['rows'])} remain.")
 
 
 class Releases(QWidget):
@@ -175,8 +218,8 @@ class Releases(QWidget):
         if self.package:
             title = self.title.text().strip() or f"SuperApp {self.package.number} for Windows"
             form = dict(title=title, notes=self.notes.toPlainText().strip(), preview=self.preview.isChecked())
-            self.requested.emit(dict(kind="review", project=self.deployment.folder.text(),
-                                     form=form, build=self.package))
+            review = dict(kind="review", project=self.deployment.folder.text(), form=form, build=self.package)
+            self.requested.emit(dict(kind="database", flow="release", release=review))
 
     def display(self, task: dict, result: dict) -> None:
         """Require separate acknowledgement of mismatches before final publication."""
@@ -194,7 +237,7 @@ class Releases(QWidget):
             warning = "\n".join(issues)
             self.status.setPlainText(warning or "Migration IDs and files match server4_dev and Ubuntu.")
             if issues and not confirm(self, "Database migration warning", warning +
-                    "\n\nThe update could be incompatible with Server 4. No migrations will run. Continue to final review?"):
+                    "\n\nThe installed backend or local files may differ. Check deployment before publishing. Continue?"):
                 return
             kind = "TEST" if form["preview"] else "STABLE"
             summary = (f"Publish {kind} release to TonzN/Server-project?\n\n{form['title']}\n"

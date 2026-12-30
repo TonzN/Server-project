@@ -2,7 +2,7 @@
 
 Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
 See the [panel gallery](README.md#server-4-control-panel) and [December update](blog/30-12-2026.md). Screenshots use synthetic data.
-0.2.4 deployed via panel with migration 004 and updated grants. See [message changes](server4/docs/phase4.md#message-changes).
+0.2.4 deployed with migration 004. **Pending 005_space_icons.sql, 006_profile_images.sql and tools/social_grants.sql** before backend deployment. See [space settings](server4/docs/phase4.md#space-settings-and-presence) and [client changes](client/README.md). Refresh client dependencies for emoji.
 Verified 0.2.3 update download, live WSS login and private account listing. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
@@ -21,14 +21,15 @@ incremental changes and prior approval for architecture decisions.
 New PyQt6 desktop app lives in [client/](client/README.md). Run from repo
 root with `python -m client`. Keep the old main checkout and EXE intact.
 Windows build: `python -m tools.build_client` writes a versioned EXE to dist/.
-Run `python -m unittest client.test_auth client.test_updates -v` for desktop tests.
-Minimum 0.2.4. Migrations 001–004 and private positions.key required.
+Select affected desktop tests. For the right-hand member panel, start with `client.test_auth.AuthTests.test_sidebar` and `test_space_settings`.
+Minimum 0.2.4. Migrations 001–006 and private positions.key required.
 See [session and unread rules](server4/docs/session-and-unread.md). See [signed update workflow](client/README.md) before releasing.
 
 - SSH-only accounts: server4/operator_controls.py. [Deployment and roles](server4/README.md#deployment-and-users).
 - Owner handles releases and deployment. See [panel workflow](ARBEIDSFLYT.md).
 - Git tab: tools/panel_git.py and tools/panel_git_view.py. Run
   python -m unittest tools.test_panel_git -v with disposable local remotes.
+- Migrations: tools/panel_migrations.py and panel_backups.py. See [database workflow](ARBEIDSFLYT.md#databaseoppdateringer). Test tools.test_panel_database on isolated Linux.
 - Backups and releases: tools/panel_managers.py, panel_backups.py and
   panel_release.py. Test with python -m unittest tools.test_managers -v.
 - Operator EXE: python -m tools.build_panel. See server_panel.py and tools/panel_*.py.

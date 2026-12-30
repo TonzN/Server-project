@@ -1,5 +1,6 @@
 """Persistent friend, invitation and chat actions. Only social clients receive refresh hints."""
 import asyncio
+import base64
 import logging
 import hmac
 import json
@@ -15,6 +16,16 @@ from database_manager import get_all_online_users, get_user, server_pool
 from server_utils import get_user_profile
 
 logger = logging.getLogger(__name__)
+
+VISIBLE_ACCOUNTS = """
+    WITH visible(account) AS (
+        SELECT $1::varchar
+        UNION SELECT CASE WHEN sender=$1 THEN recipient ELSE sender END
+            FROM friendships WHERE accepted AND $1 IN (sender,recipient)
+        UNION SELECT other.account FROM memberships mine
+            JOIN memberships other ON other.space=mine.space WHERE mine.account=$1
+    )
+"""
 
 
 class Denied(Exception):
@@ -42,6 +53,20 @@ def number(data: dict, key: str, limit: int = 2147483647) -> int:
     return value
 
 
+def image_value(data: dict) -> str | None:
+    """Validate fixed RGBA pixels or an explicit removal without opening image files."""
+    require("icon" in data, "invalid_data")
+    icon = data["icon"]
+    if icon is not None:
+        require(isinstance(icon, str) and len(icon) == 12288, "invalid_data")
+        try:
+            pixels = base64.b64decode(icon, validate=True)
+        except ValueError:
+            raise Denied("invalid_data") from None
+        require(len(pixels) == 48 * 48 * 4, "invalid_data")
+    return icon
+
+
 async def snapshot(db: asyncpg.Connection, uid: str) -> dict:
     """Load only the caller's relationships, invitations and joined spaces."""
     links = await db.fetch("""
@@ -53,7 +78,9 @@ async def snapshot(db: asyncpg.Connection, uid: str) -> dict:
         JOIN spaces s ON s.id=i.space JOIN users u ON u.id=i.inviter
         WHERE i.account=$1 ORDER BY s.id""", uid)
     spaces = await db.fetch("""
-        SELECT s.*, m.role FROM memberships m JOIN spaces s ON s.id=m.space
+        SELECT s.id, s.name, s.kind, m.role,
+               CASE WHEN s.icon IS NOT NULL THEN s.icon_version END AS icon_version
+        FROM memberships m JOIN spaces s ON s.id=m.space
         WHERE m.account=$1 ORDER BY s.id""", uid)
     by_id = {r["id"]: dict(r, channels=[], members=[], pending=[]) for r in spaces}
     ids = list(by_id)
@@ -62,7 +89,7 @@ async def snapshot(db: asyncpg.Connection, uid: str) -> dict:
     for row in await db.fetch("""
         SELECT space, username AS name, role FROM memberships JOIN users ON id=account
         WHERE space=ANY($1::int[]) ORDER BY username""", ids):
-        by_id[row["space"]]["members"].append(dict(row))
+        by_id[row["space"]]["members"].append(dict(row, online=get_user(row["name"]) is not None))
     for row in await db.fetch("""
         SELECT space, username FROM invitations JOIN users ON id=account
         WHERE space=ANY($1::int[]) ORDER BY username""", ids):
@@ -72,7 +99,10 @@ async def snapshot(db: asyncpg.Connection, uid: str) -> dict:
     peers = {r["peer"]: r["name"] for r in links if r["accepted"]}
     channels = [c["id"] for space in by_id.values() for c in space["channels"]]
     counts = await read_positions.unread(db, uid, peers, channels)
-    return dict(unread=counts, links=[dict(name=r["name"], accepted=r["accepted"], outgoing=r["outgoing"],
+    avatars = await db.fetch(VISIBLE_ACCOUNTS + """
+        SELECT u.username, p.revision FROM visible JOIN profile_images p USING(account)
+        JOIN users u ON u.id=p.account WHERE p.image IS NOT NULL""", uid)
+    return dict(avatars=dict(avatars), unread=counts, links=[dict(name=r["name"], accepted=r["accepted"], outgoing=r["outgoing"],
                                           online=r["accepted"] and get_user(r["name"]) is not None)
                        for r in links], invites=[dict(r) for r in invites], spaces=list(by_id.values()))
 
@@ -133,6 +163,18 @@ async def manage(db: asyncpg.Connection, uid: str, op: str, data: dict) -> set[s
         require(role in ("admin", "member"))
         await db.execute("DELETE FROM memberships WHERE space=$1 AND account=$2", sid, uid)
         await db.execute("DELETE FROM invitations WHERE space=$1 AND inviter=$2", sid, uid)
+    elif op == "rename_space":
+        require(role == "owner")
+        await db.execute("UPDATE spaces SET name=$2 WHERE id=$1", sid, field(data, "name"))
+    elif op == "set_icon":
+        require(kind == "server" and role == "owner")
+        icon = image_value(data)
+        await db.execute("UPDATE spaces SET icon=$2, icon_version=icon_version+1 WHERE id=$1", sid, icon)
+    elif op == "rename_channel":
+        require(kind == "server" and role in ("owner", "admin"))
+        require(await db.fetchval("""
+            UPDATE channels SET name=$3 WHERE space=$1 AND id=$2 RETURNING true""",
+            sid, number(data, "channel"), field(data, "name")))
     elif op == "channel":
         require(kind == "server" and role in ("owner", "admin"))
         await db.execute("INSERT INTO channels(space,name) VALUES($1,$2)", sid, field(data, "name"))
@@ -240,6 +282,30 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
     op = field(data, "op")
     if op == "sync":
         return await snapshot(db, uid), set()
+    if op == "set_avatar":
+        require(set(data) == {"op", "icon"}, "invalid_data")
+        await db.execute("""
+            INSERT INTO profile_images(account,image) VALUES($1,$2)
+            ON CONFLICT(account) DO UPDATE SET image=EXCLUDED.image,
+                revision=profile_images.revision+1""", uid, image_value(data))
+        contacts = await db.fetch(VISIBLE_ACCOUNTS + " SELECT account FROM visible", uid)
+        return {}, {r["account"] for r in contacts}
+    if op == "get_avatars":
+        names = data.get("names")
+        require(isinstance(names, list) and 1 <= len(names) <= 12 and
+                all(isinstance(n, str) and 0 < len(n) <= 200 and "\x00" not in n for n in names),
+                "invalid_data")
+        rows = await db.fetch(VISIBLE_ACCOUNTS + """
+            SELECT u.username, p.image, p.revision FROM visible JOIN profile_images p USING(account)
+            JOIN users u ON u.id=p.account WHERE p.image IS NOT NULL AND u.username=ANY($2::text[])""",
+            uid, names)
+        return {"avatars": {r["username"]: [r["revision"], r["image"]] for r in rows}}, set()
+    if op == "get_icon":
+        row = await db.fetchrow("""
+            SELECT s.icon, s.icon_version FROM spaces s JOIN memberships m ON m.space=s.id
+            WHERE s.id=$1 AND m.account=$2 AND s.kind='server'""", number(data, "space"), uid)
+        require(row)
+        return dict(row), set()
     if op == "mark_read" and data.get("global") is True:
         mid = number(data, "id", 2147483647)
         require(await db.fetchval("""SELECT true FROM messages WHERE message_id=$1

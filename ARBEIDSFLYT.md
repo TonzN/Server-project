@@ -37,12 +37,39 @@ med én gang. Ved SSH-feil betyr **Unknown** at statusen ikke kunne kontrolleres
 Åpne **Backups** og velg **Create backup**. Panelet tar en full kopi av
 `server4_dev`, krypterer den og kontrollerer arkivet. **Verify selected** kontrollerer
 en eksisterende fil uten å gjenopprette databasen. Eldre `.dump`-filer beholder
-opprinnelig format. Panelet sletter ingen kopier.
+opprinnelig format.
+
+Velg aldersgrense i **Backups** (standard 30 dager). **Preview cleanup**
+viser hvilke krypterte kopier som kan slettes. De tre nyeste beholdes alltid,
+og eldre .dump-filer er unntatt. Panelet verifiserer den nyeste kopien og
+sjekker listen på nytt etter bekreftelse. Endret liste krever ny gjennomgang.
+Det finnes ingen planlagt automatisk sletting.
 
 Arkivene ligger i `~/.local/state/server4/backups` på Ubuntu. Første backup
 oppretter `~/.config/server4/backup.key`. Ta også vare på `positions.key` for
 leseposisjoner, sperringer og revisjonslogg. Oppbevar nøklene separat fra kopiene,
 utenfor Git og VPS-en. En filsjekk erstatter ikke en gjenopprettingstest.
+
+## Databaseoppdateringer
+
+Den enkleste veien når både server og klient er endret, er **Deployment → Run tests →
+Deploy tested build** først. **Releases → Review & publish** gjør samme databasesjekk.
+Du trenger ikke innom Migrations separat. Deployment bruker SQL fra den testede
+pakken. Releases bruker SQL fra den pushede commiten klienten ble bygget fra.
+
+1. Ved manglende migreringer eller rettigheter viser panelet kilden og hva som skal
+   kjøres på server4_dev. Bruk **Show Details** for å lese SQL før du godkjenner.
+2. **Back up and apply** tar en ny kryptert kopi og verifiserer den før noen
+   databaseendringer. Panelet kjører manglende migreringer og grants i én
+   transaksjon og kontrollerer resultatet. Feil stopper flyten.
+3. Installasjon og publisering krever egen bekreftelse. Hvis du avbryter der,
+   blir godkjente databaseendringer stående. Hvis tilkoblingen ryker, sjekk
+   **Migrations → Check database** og **Backups** før du prøver igjen.
+
+For å oppdatere databasen alene, velg **Migrations → Choose folder** og
+**Check database**. **Review and apply** bruker lagrede lokale filer, også
+endringer som ikke er committet. **Reapply grants** kjører rettighetsfilen
+på nytt med samme backupkrav. Bruk kun prosjektkode du stoler på.
 
 ## Publiser klienten
 
@@ -55,17 +82,17 @@ utenfor Git og VPS-en. En filsjekk erstatter ikke en gjenopprettingstest.
    Fullfør gjennomgangen i samme paneløkt.
 4. **Review & publish** sammenligner registrerte migreringer i PostgreSQL og
    SQL-filer i utgivelsen, på Ubuntu og i arbeidsmappen. Ved avvik må du bekrefte
-   en ekstra advarsel. Vurder backup og migrering før du fortsetter.
+   en ekstra advarsel. Ved behov får du tilbud om databaseoppdatering først.
 5. Bekreft publisering til GitHub. Panelet sjekker begge opplastede filer før utkastet
    blir offentlig. Ved feil, sjekk GitHub Releases og utkast før nytt forsøk.
-   Publisering endrer verken databasen, Git-grenen eller installert serverkode.
+   Publisering installerer ikke serverkode og endrer ikke Git-grenen.
 
 ## Oppdater serveren fra panelet
 
 1. Åpne **Deployment → Choose folder** og velg prosjektmappen som inneholder `run_server.py`.
 2. Velg **Run tests**. Koden i mappen kjøres på Ubuntu med isolerte testdata. Velg bare kode du stoler på.
 3. Kontroller resultatet. **Deploy tested build** tester den samme pakken på nytt og kontrollerer migreringene før tjenesten stoppes. Endringer etter testen krever en ny test.
-4. Bekreft frakobling av klientene. Ved oppstartsfeil forsøker panelet å gjenopprette forrige kode. Databasen endres ikke av installasjonen.
+4. Bekreft frakobling av klientene. Ved oppstartsfeil forsøker panelet å gjenopprette forrige kode. Tilbakeføring av kode angrer ikke SQL som er godkjent og kjørt.
 5. Kontroller **Listening**, databaseforbindelser og innlogging i klienten.
 
 ## Administrer kontoer
