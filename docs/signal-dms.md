@@ -29,6 +29,8 @@ rustup toolchain install 1.98.1 --profile minimal
 .\.venv\Scripts\python.exe -m unittest client.test_secure_dm client.test_auth.AuthTests.test_dm_safety -v
 ```
 
+Install the client requirements with the same Python interpreter that runs the build. The script uses the compiler bundled in `protoc-wheel-0` via `protoc.PROTOC_EXE`. This works even when GitHub Actions places the launcher in a separate Scripts directory.
+
 The build uses Cargo.lock and a pinned libsignal revision. The extension is generated locally as `client/superapp_signal.pyd` and bundled into the release. The updated operator panel builds it before client tests. The server needs no Rust runtime. Run the panel from the updated source or rebuild it first so the deployment archive includes `client/secure_dm.py`.
 
 ## Before deployment

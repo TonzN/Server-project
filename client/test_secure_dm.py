@@ -4,10 +4,28 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from client.contracts import ClientError
 from client.secure_dm import DirectMessages, Vault
+
+
+@unittest.skipUnless(os.name == "nt", "Windows native build")
+class BuildTests(unittest.TestCase):
+    def test_protoc_outside_python_directory(self) -> None:
+        """GitHub Actions runs Python outside Scripts, with no adjacent protoc launcher."""
+        from protoc import PROTOC_EXE
+        from client import build_signal
+
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(build_signal.sys, "executable", str(Path(root) / "python.exe")), \
+                patch.object(build_signal.subprocess, "run") as cargo, \
+                patch.object(build_signal.shutil, "copyfile"):
+            build_signal.build()
+            env = cargo.call_args.kwargs["env"]
+            self.assertEqual(env["PROTOC"], PROTOC_EXE)
+            self.assertTrue(Path(env["PROTOC"]).is_file())
+            self.assertEqual(env["PYO3_PYTHON"], str(Path(root) / "python.exe"))
 
 
 @unittest.skipUnless(os.name == "nt", "Windows DPAPI")
