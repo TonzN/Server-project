@@ -61,7 +61,7 @@ The tests use simulated network calls and temporary files. Running the app from 
 
 Use **Releases** in the local Server 4 Control Panel. Select the project under **Deployment** first. Enter a unique increasing numeric version, optional title and notes. The test-release checkbox defaults to on. Both test and stable releases can trigger update offers.
 
-**Build & sign** stages the latest pushed dev-build commit available locally, overrides the version only in staging, runs desktop tests, builds the EXE and signs the update manifest. The minimum version comes from the staged server configuration. **Review & publish** checks migration status, prompts for approval and validates both uploads before publishing the GitHub draft. Rebuild if dev-build moves. See the [operator workflow](../ARBEIDSFLYT.md).
+**Build & sign** stages the latest pushed dev-build commit available locally, overrides the version only in staging, runs desktop tests, builds the EXE and signs the update manifest. Set **Minimum** before building to include a minimum client version in the signed update. For example, version 0.3.0 with minimum 0.2.4 keeps the update optional for 0.2.4. With minimum 0.3.0, older clients must update to continue. Changing either field invalidates the previous build selection. The minimum must be at least the staged server configuration floor and at most the release version. **Review & publish** checks migration status, prompts for approval and validates both uploads before publishing the GitHub draft. Rebuild if dev-build moves. See the [operator workflow](../ARBEIDSFLYT.md).
 
 ### Manual alternative
 
@@ -80,4 +80,8 @@ The [builder](../tools/build_client.py) writes `dist/SuperApp-<version>.exe`. Ke
 
 The [signing tool](../tools/sign_client.py) requires the publisher's existing Windows account and DPAPI-protected private key outside Git. Upload the EXE and `dist/SuperApp-Windows.json` together to a GitHub release tagged `v<version>`. Do not modify the files after signing.
 
-The default minimum comes from `server4/config.json`. Leave it unchanged for an optional release. For a mandatory upgrade, verify the new public download and signature before restarting Server 4 with the new minimum. See [the release and verification guide](../docs/architecture.md#releases-and-verification).
+Deploy the policy-aware Server 4 first. Leave Minimum blank to keep the current login requirement. After publication the panel verifies the public signed manifest and executable, then activates the minimum over SSH for new logins without restarting. If activation fails, retry in the same panel session. See [release verification](../docs/architecture.md#releases-and-verification).
+
+## Voice and profiles
+
+Choose or remove a profile picture in Settings. Your avatar also appears beside your name at the bottom left. Server owners and admins can choose **+ Voice channel**. Select a channel to join muted. **Unmute** enables your default microphone with noise suppression and echo cancellation. **Deafen** also mutes your microphone. **Listen** restores playback only. Browse chat and use **Voice connected** or select the active channel to return to the grid. A green border marks speakers. The compact call panel shows the channel and server above your profile. Hover over the microphone and headphones for their current actions. The red phone ends the call. Up to eight people can join per channel. See [LiveKit setup](../ops/livekit/README.md).

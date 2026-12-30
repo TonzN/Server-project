@@ -5,6 +5,7 @@ import emoji
 from collections.abc import Callable
 from PyQt6.QtCore import QPoint, QSize, Qt
 from PyQt6.QtGui import QIcon, QImage, QImageReader, QPainter, QPainterPath, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                              QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea,
                              QVBoxLayout, QWidget)
@@ -16,6 +17,15 @@ QFrame#rail { background:#10121b; }
 QFrame#side { background:#141722; }
 QFrame#memberList { background:#141722; border-left:1px solid #292d3c; }
 QFrame#memberRow:hover { background:#232736; border-radius:7px; }
+QFrame#voiceTile { background:#282d40; border:2px solid #323952; border-radius:14px; }
+QFrame#speaking { background:#243b3e; border:2px solid #50dfad; border-radius:14px; }
+QFrame#callBar { background:#202433; border:1px solid #303549; border-radius:11px; }
+QFrame#callLine { background:#34394b; }
+QPushButton#voiceAction { background:transparent; padding:0; border-radius:6px; }
+QPushButton#voiceAction:hover { background:#383f55; }
+QPushButton#callTitle { color:#62e0b0; background:transparent; padding:0; text-align:left; font-size:13px; }
+QPushButton#callTitle:hover { text-decoration:underline; }
+QLabel#callChannel { color:#b5bdd5; font-size:12px; }
 QFrame#card { background:#232736; border-radius:12px; }
 QLabel { background:transparent; }
 QLabel#title { font-size:23px; font-weight:700; }
@@ -240,6 +250,30 @@ def button(text: str, callback: Callable, style: str = "") -> QPushButton:
     widget.setCursor(Qt.CursorShape.PointingHandCursor)
     widget.clicked.connect(lambda _: callback())
     return widget
+
+
+def voice_icon(widget: QPushButton, name: str, title: str, off: bool = False) -> None:
+    """Draw compact audio controls with accessible state-specific commands."""
+    paths = {
+        "mic": "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z M5 10v1a7 7 0 0 0 14 0v-1 M12 18v4 M9 22h6",
+        "listen": "M3 17v-5a9 9 0 0 1 18 0v5 M3 14h4v7H5q-2 0-2-2z M21 14h-4v7h2q2 0 2-2z",
+        "leave": "M2 13Q12 3 22 13l-2 4-5-2v-3q-3-1-6 0v3l-5 2z",
+    }
+    color = "#ff878f" if off or name == "leave" else "#cad1e6"
+    slash = '<path d="M3 3L21 21" stroke="#202433" stroke-width="5"/><path d="M3 3L21 21"/>' if off else ""
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="{color}" '
+           f'fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+           f'<path d="{paths[name]}"/>{slash}</svg>')
+    image = QPixmap(48, 48)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    QSvgRenderer(svg.encode()).render(painter)
+    painter.end()
+    widget.setIcon(QIcon(image))
+    widget.setIconSize(QSize(20, 20))
+    widget.setFixedSize(30, 30)
+    widget.setToolTip(title)
+    widget.setAccessibleName(title)
 
 
 def panel(style: str = "", horizontal: bool = False, padding: int = 0) -> tuple:

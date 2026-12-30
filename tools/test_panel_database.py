@@ -16,8 +16,7 @@ class PanelDatabaseTests(unittest.TestCase):
     def test_upgrade_and_cleanup(self) -> None:
         """Exercise a failed batch, real backup, grant repair and approved deletion on fixtures."""
         project = Path(__file__).resolve().parents[1]
-        source = {"files": {p.name: p.read_text() for p in (project / "server4/migrations").glob("*.sql")
-                            if int(p.name.split("_")[0]) <= 6},
+        source = {"files": {p.name: p.read_text() for p in (project / "server4/migrations").glob("*.sql")},
                   "grants": (project / "tools/social_grants.sql").read_text()}
         with tempfile.TemporaryDirectory(dir="/tmp") as temp:
             root = Path(temp)
@@ -54,11 +53,11 @@ class PanelDatabaseTests(unittest.TestCase):
                     self.assertEqual(db.execute(task)["error"], "unconfirmed")
                     self.assertEqual(db.schema()["ids"], [1, 2, 3, 4])
                     approved = db.plan(source)
-                    self.assertEqual(len(approved["pending"]), 2)
+                    self.assertEqual(len(approved["pending"]), len(source["files"]) - 4)
                     task = dict(kind="apply", source=source, approved=approved)
                     result = db.execute(task)
                     self.assertFalse(result["plan"]["grants_needed"])
-                    self.assertEqual(result["plan"]["ids"], [1, 2, 3, 4, 5, 6])
+                    self.assertEqual(result["plan"]["ids"], list(range(1, len(source["files"]) + 1)))
                     self.assertEqual(db.execute(task)["error"], "changed")
                     db.psql("REVOKE UPDATE (name) ON channels FROM server4_app;")
                     task["approved"] = db.plan(source)

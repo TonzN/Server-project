@@ -169,6 +169,42 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.social(b, "history", "forbidden", user="ada")
         self.assertFalse((await self.social(b, "sync"))["links"])
 
+    async def test_voice_channels(self) -> None:
+        """Only current members obtain scoped microphone tickets for the requested channel."""
+        import jwt
+        import voice_manager as voice
+        a, b = [await self.register(user) for user in ("ada", "bob")]
+        await self.social(a, "create", kind="server", name="Club")
+        sid = (await self.social(a, "sync"))["spaces"][0]["id"]
+        await self.social(a, "voice_create", name="Lobby", space=sid)
+        channel = (await self.social(a, "sync"))["spaces"][0]["voice_channels"][0]["id"]
+        await self.social(b, "voice_join", "forbidden", channel=channel)
+        await self.social(a, "invite", space=sid, user="bob")
+        await self.social(b, "join", space=sid)
+        await self.social(b, "voice_create", "forbidden", space=sid, name="Other")
+        config = dict(url="wss://example.invalid", key="fixture", secret=secrets.token_hex(32))
+        with patch.object(voice, "settings", return_value=config), patch.object(voice, "control") as control, \
+                patch.dict(voice.seats, clear=True):
+            response = await self.social(b, "voice_join", channel=channel, user="ada")
+            claims = jwt.decode(response["token"], config["secret"], algorithms=["HS256"])
+            self.assertEqual(claims["name"], "bob")
+            self.assertEqual(claims["video"]["canPublishSources"], ["microphone"])
+            self.assertFalse(claims["video"]["canPublishData"])
+            self.assertNotIn("roomAdmin", claims["video"])
+            await self.social(b, "voice_join", "voice_busy", channel=channel)
+            await voice.leave("bob", object())
+            self.assertEqual(voice.people(channel), ["bob"])
+            for i in range(7):
+                await voice.join(dict(name=f"test{i}", socket=object()), sid, channel)
+            await self.social(a, "voice_join", "voice_full", channel=channel)
+            await self.social(a, "remove", space=sid, user="bob")
+            self.assertNotIn("bob", voice.people(channel))
+            self.assertFalse(control.call_args.args[-1])
+            await self.social(b, "voice_join", "forbidden", channel=channel)
+            await self.social(a, "voice_join", channel=channel)
+            await self.social(a, "voice_leave")
+            self.assertNotIn("ada", voice.people(channel))
+
     async def test_profile_images(self) -> None:
         """Enforce self, accepted friend and current co-membership on every fetch."""
         a, b = [await self.register(name) for name in ("ada", "bob")]

@@ -45,6 +45,7 @@ def build() -> None:
         "--name", name, "--paths", str(ROOT), "--specpath", str(work),
         "--workpath", str(work), "--icon", str(icon), "--version-file", str(metadata),
         "--collect-data", "emoji",
+        "--collect-all", "livekit.rtc", "--copy-metadata", "livekit",
         "--add-data", f"{svg}:client", "--log-level", "WARN", "client/__main__.py",
     ], cwd=ROOT, check=True)
     print(ROOT / "dist" / f"{name}.exe")

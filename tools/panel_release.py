@@ -11,10 +11,11 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+from urllib.request import urlopen
 
-from client.updates import MANIFEST, REPO, verify, version
+from client.updates import MANIFEST, REPO, asset_url, read_metadata, verify, version
 from run_server import BASE, PYTHON
-from tools.panel_ssh import ssh_args
+from tools.panel_ssh import request, ssh_args
 
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -144,7 +145,7 @@ class Build:
     sql: dict | None = None
 
 
-def build(project: Path, number: str, sha: str) -> Build:
+def build(project: Path, number: str, sha: str, requested: str = "") -> Build:
     """Build and sign only after explicit approval, without modifying the checkout."""
     python = project / ".venv/Scripts/python.exe"
     if not python.is_file():
@@ -165,13 +166,14 @@ def build(project: Path, number: str, sha: str) -> Build:
         if count != 1:
             raise Notice("The client version declaration could not be set safely.")
         init.write_text(code, encoding="utf-8")
-        minimum = json.loads((stage / "server4/config.json").read_text())["minimum_client_version"]
-        if version(number) < version(minimum):
-            raise Notice("The version is below the configured server minimum.")
+        floor = json.loads((stage / "server4/config.json").read_text())["minimum_client_version"]
+        minimum = requested or floor
+        if not version(floor) <= version(minimum) <= version(number):
+            raise Notice(f"Choose a minimum from {floor} through {number}.")
         for args, error in [
-                (["unittest", "client.test_auth", "client.test_updates"], "Client tests failed."),
+                (["unittest", "discover", "-s", "client", "-t", "."], "Client tests failed."),
                 (["tools.build_client"], "Windows build failed. Check PyInstaller and the project environment."),
-                (["tools.sign_client"], "Signing failed. Check the Windows account and DPAPI signing key.")]:
+                (["tools.sign_client", "--minimum", minimum], "Signing failed. Check the Windows account and DPAPI signing key.")]:
             process = subprocess.run([str(python), "-m", *args], cwd=stage, env=env(), capture_output=True,
                                      timeout=480, creationflags=HIDDEN)
             if process.returncode:
@@ -202,7 +204,39 @@ def preflight(project: Path, item: Build) -> list[str]:
     """Re-read live migration status. An unavailable database never counts as clean."""
     if candidate(item.number) != item.sha:
         raise Notice("dev-build moved. Build and sign again from the latest commit.")
+    policy = server_policy()
+    if version(item.minimum) < version(policy["floor"]) or version(item.number) <= version(policy["release"]):
+        raise Notice("Check the installed server floor and the last activated release. Build a newer version.")
     return migration_review(project, item)
+
+
+def server_policy(**values: str) -> dict:
+    """Read or activate login requirements through the existing private operator socket."""
+    command = dict(action="activate_minimum" if values else "client_policy", **values)
+    policy = request("status", command).get("policy", {})
+    if not policy.get("ok"):
+        raise Notice("Server 4 did not confirm the policy. Deploy the updated operator controls first.")
+    return policy
+
+
+def activate(item: Build) -> None:
+    """Check both public assets without credentials before restricting new logins."""
+    signed = verify(read_metadata(asset_url(item.number, MANIFEST), 4096))
+    if (signed.version, signed.minimum, signed.sha256) != (item.number, item.minimum, item.digest):
+        raise Notice("Published metadata differs from the reviewed release.")
+    digest = hashlib.sha256()
+    size = 0
+    with urlopen(asset_url(item.number, signed.filename), timeout=30) as response:
+        for block in iter(lambda: response.read(1024 * 1024), b""):
+            size += len(block)
+            if size > signed.size:
+                raise Notice("Unexpected public download size.")
+            digest.update(block)
+    if size != signed.size or digest.hexdigest() != item.digest:
+        raise Notice("Public download verification failed.")
+    policy = server_policy(release=item.number, minimum=item.minimum)
+    if policy["minimum"] != item.minimum or policy["release"] != item.number:
+        raise Notice("Unexpected server policy.")
 
 
 def publish(project: Path, item: Build, form: dict, approved: list[str]) -> str:

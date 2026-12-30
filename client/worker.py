@@ -6,6 +6,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from client.contracts import ClientError
 from client.transport import session
+from client.voice import Call
 
 
 class Worker(QThread):
@@ -34,13 +35,31 @@ class Worker(QThread):
         """Own the command queue from the network thread."""
         self.commands = asyncio.Queue()
         self.loop = asyncio.get_running_loop()
+        self.call = Call(self.received.emit, lambda: self.submit("voice_leave"))
         try:
-            running = session(*self.credentials, self.commands, self.received.emit)
+            running = session(*self.credentials, self.commands, self.route)
             self.credentials = ()
             await running
         finally:
             self.loop = None
             self.credentials = ()
+            await self.call.shutdown()
+
+    def route(self, event: str, info: dict) -> None:
+        """Keep short-lived voice credentials off the UI thread."""
+        if event == "reply" and info["op"] == "voice_join":
+            self.call.schedule("join", info["data"])
+        else:
+            self.received.emit(event, info)
+
+    def audio(self, action: str) -> None:
+        """Dispatch a local microphone, playback or hang-up action."""
+        loop = self.loop
+        if loop and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(self.call.schedule, action)
+            except RuntimeError:
+                pass
 
     def submit(self, op: str = "", data: dict | None = None, **context: object) -> None:
         """Enqueue a request, or close the socket if no action is provided."""

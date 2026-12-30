@@ -5,7 +5,10 @@
 - [x] Add inline edits, shared message previews, Unicode emoji, member presence, personal profile pictures, server icons and renaming.
 - [x] Align the roster with the right edge and group server members by role.
 - [x] Add reviewed database upgrades, grant repair and confirmed archive cleanup to the panel.
-- [ ] Owner rollout after backup: apply migrations 005 and 006 and updated grants, deploy the backend, then publish the client.
+- [x] Add configurable signed minimum and post-publication activation for new logins.
+- [x] Add server voice channels and muted audio controls with an eight-person limit.
+- [x] Verified backup, migration 007, grants, Server 4 deployment and [LiveKit with TURN](ops/livekit/README.md). Synthetic audio passed with normal ICE and forced relay.
+- [ ] Test real microphones on separate networks and the packaged client. Owner publishes and checks the login minimum.
 
 - [x] Document the system paths and [control panel gallery](README.md#server-4-control-panel) with synthetic data.
 

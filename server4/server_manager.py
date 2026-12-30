@@ -28,6 +28,7 @@ from social_manager import social
 from traffic import Traffic
 from operations import presence_socket
 import operator_controls
+import voice_manager
 import secrets
 import read_positions
 
@@ -164,7 +165,7 @@ def supported_client(data: object) -> bool:
     version = data.get("client_version") if isinstance(data, dict) else None
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", version):
         return False
-    minimum = tuple(map(int, config["minimum_client_version"].split(".")))
+    minimum = operator_controls.release_number(operator_controls.active_minimum)
     return tuple(map(int, version.split("."))) >= minimum
 
 
@@ -402,6 +403,7 @@ async def client_handler(websocket, path=None):
     finally:
         logger.info("event=connection_closed ref=%s", websocket.trace)
         traffic.leave(ip)
+        await voice_manager.leave(username, websocket)
         await safe_client_disconnect(websocket, loop, username, guard.token)
 
 
@@ -443,6 +445,7 @@ if __name__ == "__main__":
     logging.getLogger().addHandler(event_log(Path(".logs")))
     try:
         runtime_settings()
+        operator_controls.load_policy()
         read_positions.master()
         asyncio.run(main())
     except (OSError, RuntimeError, ValueError, KeyError) as error:

@@ -76,6 +76,7 @@ på nytt med samme backupkrav. Bruk kun prosjektkode du stoler på.
 1. Push ønsket kode til `dev-build`. Velg prosjektmappen i **Deployment**.
    Klienten bygges fra siste pushede commit. Denne må også finnes lokalt.
 2. Under **Releases** velger du versjon (f.eks. `0.3.0`), valgfritt navn og notater.
+   **Minimum** angir eldste klient som får fortsette. Bruk samme nummer som den nye versjonen for å kreve oppdateringen. Endrer du kravet, må du bygge og signere på nytt.
    **Test release** er på som standard. Testutgaver vises også i oppdateringsdialogen.
 3. **Build & sign** tester og bygger i en midlertidig kopi. Versjonen endres bare i kopien.
    Windows-nøkkelen signerer oppdateringsfilen. **Open build** viser resultatet lokalt.
@@ -86,6 +87,10 @@ på nytt med samme backupkrav. Bruk kun prosjektkode du stoler på.
 5. Bekreft publisering til GitHub. Panelet sjekker begge opplastede filer før utkastet
    blir offentlig. Ved feil, sjekk GitHub Releases og utkast før nytt forsøk.
    Publisering installerer ikke serverkode og endrer ikke Git-grenen.
+6. Panelet kontrollerer signaturen og laster ned den offentlige klienten for å sjekke filen.
+   Deretter aktiverer det minsteversjonen via SSH for nye innlogginger uten omstart.
+   Ved feil kan du prøve aktiveringen på nytt i samme paneløkt. Tomt felt beholder gjeldende krav.
+   Før første bruk må du ha installert serverkoden som støtter dette, med migrering 007 og grants.
 
 ## Oppdater serveren fra panelet
 

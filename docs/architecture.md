@@ -76,7 +76,7 @@ sequenceDiagram
 
 1. The initial JWT identifies a prospective session. Receiving it alone grants no account membership. [server_utils.py](../server4/server_utils.py) signs tokens using HS256 with a five-minute bootstrap lifetime.
 2. The client selects exactly one first action. `veus` verifies credentials. `create_user` registers an account with an Argon2 password hash, basic privileges and normal security mode. The desktop checks the repeated password locally.
-3. Both first actions and `set_user` require `data.client_version`. The service compares three numeric components with `minimum_client_version` in [config.json](../server4/config.json). Missing, malformed or older values produce `update_required` before the action runs. A declared version is a compatibility check, not proof of client integrity.
+3. Both first actions and `set_user` require `data.client_version`. The service compares three numeric components with the active SSH-managed minimum, bounded below by `minimum_client_version` in [config.json](../server4/config.json). Missing, malformed or older values produce `update_required` before the action runs. A declared version is a compatibility check, not proof of client integrity.
 4. [server_manager.py](../server4/server_manager.py) supplies the actual receiving socket for `set_user`. It rejects a duplicate live login, reclaims stale state and associates the verified account with a fresh one-hour access JWT. Each action checks both the current token and its socket. The online registry maps usernames to active sockets.
 5. [auth_context.py](../server4/auth_context.py) supplies identity to authenticated handlers. Social requests also check the incoming socket against the session and the online registry. The requested peer, channel or space never determines the acting account.
 
@@ -212,11 +212,15 @@ For example, an uncommitted change to the client can be present in a local test 
 
 If the service fails to start, the installer attempts to restore the previous code. Database recovery is separate. Keep recovery keys and an archive off the VPS and rehearse a restore in isolation. Archive verification alone cannot establish that a restored application can read its data.
 
+## Server voice channels
+
+Migration 007 stores channel names under a server. The social API authorizes membership and returns short-lived LiveKit credentials to the client worker. The worker runs WebRTC independently of the chat heartbeat and closes media on session shutdown. Windows uses its default devices with local echo cancellation and noise suppression. See [media topology, setup and limitations](../ops/livekit/README.md).
+
 ## Releases and verification
 
 The Windows executable checks GitHub Releases at launch, including prereleases. [updates.py](../client/updates.py) verifies an Ed25519 signature over the version, minimum version, file size and SHA-256. Downloading a new executable requires explicit approval. Verified versions are cached per Windows user and rechecked before launch. The original executable remains available. A signed update manifest and a Windows Authenticode signature serve different purposes. The current EXE has no Authenticode signature.
 
-The [desktop release guide](../client/README.md) covers the build and publishing steps. Publish a required update and verify that it is downloadable before increasing the active server minimum. A Git push alone neither deploys the service nor publishes a desktop release.
+The [desktop release guide](../client/README.md) covers the build and publishing steps. After publication the panel checks the public signed manifest and executable digest before activating the reviewed minimum through SSH. The private operator socket saves it in `~/.config/server4/client-policy.json` and applies it to new logins without restarting. Existing sessions continue. The panel can retry activation in the same session without publishing twice. A Git push alone neither deploys the service nor publishes a desktop release.
 
 | Check | What it covers |
 | --- | --- |

@@ -1,0 +1,21 @@
+# Template only. Supply a private keys mapping in the installed file.
+port: 7880
+bind_addresses: ["127.0.0.1"]
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: true
+room:
+  auto_create: false
+  max_participants: 8
+turn:
+  enabled: true
+  domain: turn.example.org
+  udp_port: 3478
+  tls_port: 5349
+  cert_file: /etc/livekit/tls/fullchain.pem
+  key_file: /etc/livekit/tls/privkey.pem
+  relay_range_start: 30000
+  relay_range_end: 30199
+logging:
+  level: warn

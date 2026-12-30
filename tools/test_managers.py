@@ -35,10 +35,10 @@ class ManagerTests(unittest.TestCase):
         self.sha = "a" * 40
         self.form = dict(title="Night sky", preview=True, notes="Fixture")
 
-    def artifact(self, folder: Path) -> api.Build:
+    def artifact(self, folder: Path, minimum: str = "0.2.4") -> api.Build:
         """Create inert bytes with a disposable signing identity."""
         data = b"test only"
-        info = updates.Release("1.2.3", "0.2.4", len(data), hashlib.sha256(data).hexdigest())
+        info = updates.Release("1.2.3", minimum, len(data), hashlib.sha256(data).hexdigest())
         raw = dict(asdict(info), signature=self.key.sign(info.signed_data()).hex())
         (folder / info.filename).write_bytes(data)
         (folder / updates.MANIFEST).write_text(json.dumps(raw))
@@ -62,15 +62,47 @@ class ManagerTests(unittest.TestCase):
                 stage = kw["cwd"]
                 self.assertNotEqual(stage, self.root)
                 self.assertIn('"1.2.3"', (stage / "client/__init__.py").read_text())
-                if args[-1] == "tools.sign_client":
+                if "tools.sign_client" in args:
+                    self.assertEqual(args[-2:], ["--minimum", expected])
                     (stage / "dist").mkdir()
-                    self.artifact(stage / "dist")
+                    self.artifact(stage / "dist", expected)
             return api.subprocess.CompletedProcess(args, 0, stdout=data.getvalue())
 
         with patch.dict(os.environ, LOCALAPPDATA=str(self.root)), patch.object(api.subprocess, "run", execute):
-            package = api.build(self.root, "1.2.3", self.sha)
-            self.assertTrue((package.folder / updates.MANIFEST).is_file())
+            for requested, expected in [("", "0.2.4"), ("0.10.0", "0.10.0"), ("1.2.3", "1.2.3")]:
+                package = api.build(self.root, "1.2.3", self.sha, requested)
+                self.assertEqual(package.minimum, expected)
+                self.assertTrue((package.folder / updates.MANIFEST).is_file())
+            for invalid in ("0.2.3", "1.2.4"):
+                with self.assertRaises(api.Notice):
+                    api.build(self.root, "1.2.3", self.sha, invalid)
             self.assertFalse((self.root / "client").exists())
+
+    def test_minimum_field(self) -> None:
+        """The minimum changes the signed payload and invalidates prior approval."""
+        app = QApplication.instance() or QApplication([])
+        source = QWidget()
+        source.folder = QLineEdit(str(self.root))
+        python = self.root / ".venv/Scripts/python.exe"
+        python.parent.mkdir(parents=True)
+        python.touch()
+        tab = Releases(source)
+        tab.number.setText("1.2.3")
+        calls = []
+        tab.requested.connect(calls.append)
+        with patch("tools.panel_managers.confirm", return_value=True):
+            for invalid in ("1.2", "1.3.0", "latest"):
+                tab.minimum.setText(invalid)
+                tab.build()
+            self.assertFalse(calls)
+            tab.minimum.setText("0.10.1")
+            tab.build()
+            self.assertEqual(calls[0]["minimum"], "0.10.1")
+            tab.package = self.artifact(self.root)
+            tab.minimum.setText("1.2.3")
+            self.assertIsNone(tab.package)
+            self.assertFalse(tab.review.isEnabled())
+        app.processEvents()
 
     def test_migration_review(self) -> None:
         """Detect pending, extra and modified SQL, and require separate consent."""
@@ -234,6 +266,21 @@ class ManagerTests(unittest.TestCase):
                 else:
                     self.assertIn("v1.2.3", api.publish(self.root, package, self.form, []))
                     self.assertEqual(methods, ["POST", "POST", "POST", "GET", "PATCH"])
+
+    def test_activation(self) -> None:
+        """Verify anonymous downloads before activating and allow SSH retry without a second post."""
+        from tools.panel_managers import perform
+        package = self.artifact(self.root)
+        task = dict(kind="publish", project=str(self.root), build=package, form=self.form, issues=[])
+        with patch.object(api, "publish", return_value="published") as publish, \
+                patch.object(api, "read_metadata", return_value=(self.root / updates.MANIFEST).read_bytes()), \
+                patch.object(api, "urlopen", side_effect=[io.BytesIO(b"bad"), io.BytesIO(b"test only")]), \
+                patch.object(api, "server_policy", return_value=dict(minimum="0.2.4", release="1.2.3")) as policy:
+            self.assertTrue(perform(task)["retry"])
+            policy.assert_not_called()
+            self.assertEqual(perform(dict(task, kind="activate", url="published")), {"url": "published"})
+            policy.assert_called_once_with(minimum="0.2.4", release="1.2.3")
+            publish.assert_called_once()
 
     def test_changed_inputs(self) -> None:
         """Block publication if the database state or local binary changes after review."""

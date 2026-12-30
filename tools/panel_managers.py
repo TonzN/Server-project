@@ -25,11 +25,18 @@ def perform(task: dict) -> dict:
     project = Path(task["project"])
     if kind == "build":
         sha = api.candidate(task["number"])
-        return {"build": api.build(project, task["number"], sha)}
+        minimum = task["minimum"] or api.server_policy()["minimum"]
+        return {"build": api.build(project, task["number"], sha, minimum)}
     if kind == "review":
         return {"issues": api.preflight(project, task["build"])}
-    if kind == "publish":
-        return {"url": api.publish(project, task["build"], task["form"], task["issues"])}
+    if kind in ("publish", "activate"):
+        url = (api.publish(project, task["build"], task["form"], task["issues"])
+               if kind == "publish" else task["url"])
+        try:
+            api.activate(task["build"])
+        except Exception:
+            return {"url": url, "retry": True}
+        return {"url": url}
     raise api.Notice("Unknown operation.")
 
 
@@ -154,12 +161,18 @@ class Releases(QWidget):
         self.number.setPlaceholderText("0.3.0")
         self.number.setMaximumWidth(130)
         self.number.textChanged.connect(self.reset)
+        self.minimum = QLineEdit()
+        self.minimum.setPlaceholderText("Current")
+        self.minimum.setMaximumWidth(125)
+        self.minimum.setToolTip("Oldest supported client, for example 0.2.4. Set equal to Version to require this update.")
+        self.minimum.textChanged.connect(self.reset)
         self.title = QLineEdit()
         self.title.setPlaceholderText("Optional release name")
         self.title.setMaxLength(120)
         self.preview = QCheckBox("Test release")
         self.preview.setChecked(True)
-        for item in (QLabel("Version"), self.number, QLabel("Name"), self.title, self.preview):
+        for item in (QLabel("Version"), self.number, QLabel("Minimum"), self.minimum,
+                     QLabel("Name"), self.title, self.preview):
             fields.addWidget(item)
         layout.addLayout(fields)
         columns = QHBoxLayout()
@@ -190,6 +203,8 @@ class Releases(QWidget):
     def reset(self) -> None:
         """A different version or project requires a new signed artifact."""
         self.package = None
+        self.retry_url = None
+        self.review.setText("Review && publish")
         self.review.setEnabled(False)
         self.open.setEnabled(False)
         self.source.setText("GitHub   /   TonzN/Server-project   /   dev-build     ·     " +
@@ -201,6 +216,7 @@ class Releases(QWidget):
     def build(self) -> None:
         """Authorize the isolated Windows build and manifest signature only."""
         number = self.number.text().strip()
+        minimum = self.minimum.text().strip()
         project = self.deployment.folder.text()
         if not project or not (Path(project) / ".venv/Scripts/python.exe").is_file():
             self.status.setPlainText("Choose the trusted project under Deployment first. Its Windows .venv is required.")
@@ -208,14 +224,24 @@ class Releases(QWidget):
         if not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}", number):
             self.status.setPlainText("Use a version such as 0.3.0. Put any descriptive name in Name.")
             return
+        if minimum and (not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}", minimum)
+                        or api.version(minimum) > api.version(number)):
+            self.status.setPlainText("Use a minimum such as 0.2.4, no higher than the release version.")
+            return
         if confirm(self, "Build and sign", f"Test and build SuperApp {number} from the latest pushed dev-build "
                    "commit and sign its update manifest on this PC? This does not publish the release."):
             self.reset()
-            self.requested.emit(dict(kind="build", project=project, number=number))
+            self.requested.emit(dict(kind="build", project=project, number=number, minimum=minimum))
 
     def inspect(self) -> None:
         """Snapshot the proposed public metadata and check migration status first."""
         if self.package:
+            if self.retry_url:
+                if confirm(self, "Retry minimum activation",
+                           f"Verify public downloads again and set the login minimum to {self.package.minimum}?"):
+                    self.requested.emit(dict(kind="activate", project=self.deployment.folder.text(),
+                                             build=self.package, url=self.retry_url))
+                return
             title = self.title.text().strip() or f"SuperApp {self.package.number} for Windows"
             form = dict(title=title, notes=self.notes.toPlainText().strip(), preview=self.preview.isChecked())
             review = dict(kind="review", project=self.deployment.folder.text(), form=form, build=self.package)
@@ -242,9 +268,14 @@ class Releases(QWidget):
             kind = "TEST" if form["preview"] else "STABLE"
             summary = (f"Publish {kind} release to TonzN/Server-project?\n\n{form['title']}\n"
                        f"v{item.number}   ·   dev-build {item.sha[:12]}\nMinimum client {item.minimum}\n"
-                       "The executable and signed manifest will be public and offered to clients.")
+                       "After public download verification, apply this minimum to new logins. "
+                       "Existing sessions stay connected. Test releases also affect login.")
             if confirm(self, "Publish to GitHub", summary):
                 self.requested.emit(dict(task, kind="publish", issues=issues))
-        elif task["kind"] == "publish":
-            self.review.setEnabled(False)
-            self.status.setPlainText("Published on GitHub\n" + result["url"])
+        elif task["kind"] in ("publish", "activate"):
+            self.retry_url = result["url"] if result.get("retry") else None
+            self.review.setEnabled(bool(self.retry_url))
+            self.review.setText("Retry minimum" if self.retry_url else "Review && publish")
+            status = ("Minimum not confirmed. Retry here without republishing." if self.retry_url else
+                      f"Login minimum active: {task['build'].minimum}")
+            self.status.setPlainText("Published on GitHub\n" + result["url"] + "\n" + status)

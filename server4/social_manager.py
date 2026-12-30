@@ -10,6 +10,7 @@ from typing import Any
 
 import asyncpg
 import read_positions
+import voice_manager as voice
 
 from data_contracts import build_response
 from database_manager import get_all_online_users, get_user, server_pool
@@ -84,6 +85,11 @@ async def snapshot(db: asyncpg.Connection, uid: str) -> dict:
         WHERE m.account=$1 ORDER BY s.id""", uid)
     by_id = {r["id"]: dict(r, channels=[], members=[], pending=[]) for r in spaces}
     ids = list(by_id)
+    for space in by_id.values():
+        if space["kind"] == "server":
+            space["voice_channels"] = []
+    for row in await db.fetch("SELECT * FROM voice_channels WHERE space=ANY($1::int[]) ORDER BY id", ids):
+        by_id[row["space"]]["voice_channels"].append(dict(row, people=voice.people(row["id"])))
     for row in await db.fetch("SELECT * FROM channels WHERE space=ANY($1::int[]) ORDER BY id", ids):
         by_id[row["space"]]["channels"].append(dict(row))
     for row in await db.fetch("""
@@ -175,6 +181,9 @@ async def manage(db: asyncpg.Connection, uid: str, op: str, data: dict) -> set[s
         require(await db.fetchval("""
             UPDATE channels SET name=$3 WHERE space=$1 AND id=$2 RETURNING true""",
             sid, number(data, "channel"), field(data, "name")))
+    elif op == "voice_create":
+        require(kind == "server" and role in ("owner", "admin"))
+        await db.execute("INSERT INTO voice_channels(space,name) VALUES($1,$2)", sid, field(data, "name"))
     elif op == "channel":
         require(kind == "server" and role in ("owner", "admin"))
         await db.execute("INSERT INTO channels(space,name) VALUES($1,$2)", sid, field(data, "name"))
@@ -343,6 +352,31 @@ async def refresh(name: str, hint: dict | None = None) -> None:
             logger.info("event=refresh_unavailable")
 
 
+async def voice_action(db: asyncpg.Connection, profile: dict, data: dict) -> tuple[dict, set]:
+    """Bind voice_join(channel) and voice_leave() to this socket, never a supplied username."""
+    if data["op"] == "voice_leave":
+        seat = voice.seats.get(profile["name"])
+        if not seat or seat.socket is not profile["socket"]:
+            return {}, set()
+        sid = seat.space
+        await voice.leave(profile["name"], profile["socket"])
+        return {}, await audience(db, sid)
+    channel = number(data, "channel")
+    sid = await db.fetchval("""
+        SELECT v.space FROM voice_channels v JOIN memberships m ON v.space=m.space
+        JOIN spaces s ON s.id=v.space WHERE v.id=$1 AND m.account=$2 AND s.kind='server'
+        FOR SHARE OF m""", channel, profile["id"])
+    require(sid)
+    recipients = await audience(db, sid)
+    try:
+        result = await voice.join(profile, sid, channel)
+    except Exception:
+        raise Denied("voice_unavailable") from None
+    if "error" in result:
+        raise Denied(result["error"])
+    return result, recipients
+
+
 async def social(data: Any, token: str | None) -> dict:
     """Use the authenticated identity and publish notifications only after commit."""
     profile = get_user_profile(token)
@@ -350,15 +384,22 @@ async def social(data: Any, token: str | None) -> dict:
         return {"ok": False, "error": "unauthorized"}
     try:
         require(isinstance(data, dict), "invalid_data")
+        data = dict(data, op=field(data, "op"))
         if data.get("op") == "global_history" or data.get("global") is True:
             require(profile.get("subscribed_room") == "global")
         uid = profile["id"]
         async with server_pool.get_pool("main_pool").acquire() as db:
             isolation = "repeatable_read" if data.get("op") == "sync" else "read_committed"
             async with db.transaction(isolation=isolation):
-                result, recipients = await execute(db, uid, data)
+                if data.get("op") in ("voice_join", "voice_leave"):
+                    result, recipients = await voice_action(db, profile, data)
+                else:
+                    result, recipients = await execute(db, uid, data)
                 names = await db.fetch("SELECT username FROM users WHERE id=ANY($1::varchar[])",
                                        list(recipients - {uid})) if recipients else []
+        if data.get("op") in ("remove", "leave"):
+            name = data["user"].strip() if data["op"] == "remove" else profile["name"]
+            await voice.leave(name, space=data["space"])
         profile["socket"].social_enabled = True
         targets = [row[0] for row in names]
         hint = None

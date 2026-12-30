@@ -136,6 +136,9 @@ def snapshot(action: str) -> dict:
         report["resources"] = None
     if OPERATOR_REQUEST is not None and ready:
         try:
+            if OPERATOR_REQUEST["action"] in ("client_policy", "activate_minimum"):
+                report["policy"] = operator(OPERATOR_REQUEST)
+                return report
             if OPERATOR_REQUEST["action"] != "accounts":
                 report["operation"] = operator(OPERATOR_REQUEST)["ok"]
             report["accounts"] = operator({"action": "accounts"}).get("accounts")

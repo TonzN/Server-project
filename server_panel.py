@@ -241,6 +241,7 @@ class Panel(QWidget):
         if action == "manage":
             kind = command["kind"]
             messages = {"backups": "Reading backup list…", "backup": "Creating and verifying encrypted backup…",
+                        "activate": "Verifying published files and setting login minimum…",
                         "preview_cleanup": "Checking eligible backups…", "prune": "Verifying newest backup before cleanup…",
                         "verify": "Checking backup integrity…", "build": "Testing, building and signing locally…",
                         "review": "Checking GitHub and database migrations…", "publish": "Publishing approved release…"}

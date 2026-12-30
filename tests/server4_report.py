@@ -17,6 +17,7 @@ SECTIONS = {
         "friend_flow": "Venneforespørsler, varsler og meldinger uten nett",
         "space_settings": "Serverbilder, navn, kanalroller og tilstedeværelse",
         "profile_images": "Profilbilder og tilgang ved endret vennskap og medlemskap",
+        "voice_channels": "Taletilgang, mikrofonrettigheter, utkastelse og maks åtte deltakere",
         "space_access": "Invitasjoner, roller og tilgang til kanalhistorikk",
         "social_identity": "Økt, inndata og varig gruppemedlemskap",
     },

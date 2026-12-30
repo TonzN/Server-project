@@ -22,6 +22,22 @@ from security_manager import get_permission_level
 
 
 class EventLogTests(unittest.TestCase):
+    def test_login_minimum(self) -> None:
+        """The activated login floor survives restart and rejects a stale activation."""
+        controls = server.operator_controls
+        with tempfile.TemporaryDirectory() as folder, patch.object(controls, "POLICY", Path(folder) / "policy.json"), \
+                patch.object(controls, "published", "0.0.0"), patch.object(controls, "active_minimum", "0.2.4"), \
+                patch.object(controls, "FLOOR", "0.2.4"):
+            command = dict(action="activate_minimum", minimum="0.3.0", release="0.3.1")
+            self.assertTrue(controls.client_policy(command)["ok"])
+            self.assertFalse(server.supported_client({"client_version": "0.2.9"}))
+            self.assertTrue(server.supported_client({"client_version": "0.3.0"}))
+            controls.active_minimum = "0.2.4"
+            controls.load_policy()
+            self.assertEqual(controls.active_minimum, "0.3.0")
+            self.assertFalse(controls.client_policy(dict(command, release="0.3.0"))["ok"])
+            self.assertFalse(controls.client_policy(dict(command, minimum="0.2.3", release="0.4.0"))["ok"])
+
     def test_traffic(self) -> None:
         """Check proxy trust, refill, connection cap and separation between shared users."""
         limits = server.Traffic()

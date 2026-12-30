@@ -5,6 +5,8 @@ import hmac
 import json
 import logging
 import os
+import re
+import tempfile
 from pathlib import Path
 import secrets
 
@@ -12,9 +14,52 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from database_manager import get_user, get_session_socket, server_pool
 import read_positions
+from loads import config, private_file
 
 logger = logging.getLogger(__name__)
 account_lock = asyncio.Lock()
+POLICY = Path.home() / ".config/server4/client-policy.json"
+FLOOR = config["minimum_client_version"]
+published = "0.0.0"
+active_minimum = FLOOR
+
+
+def release_number(value: str) -> tuple:
+    """Use numeric ordering for validated semantic release numbers."""
+    if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}", value):
+        raise ValueError("Invalid client version")
+    return tuple(map(int, value.split(".")))
+
+
+def load_policy() -> None:
+    """Recover the last activated release across code deployments."""
+    global published, active_minimum
+    if POLICY.exists():
+        saved = private_file(POLICY)
+        if release_number(saved["minimum"]) > release_number(saved["release"]):
+            raise ValueError("Invalid client policy")
+        published = saved["release"]
+        active_minimum = max(FLOOR, saved["minimum"], key=release_number)
+
+
+def client_policy(data: dict) -> dict:
+    """Read or atomically persist an SSH-approved minimum. Reject stale releases."""
+    global published, active_minimum
+    if data["action"] == "activate_minimum":
+        minimum, release = data.get("minimum"), data.get("release")
+        if (not release_number(FLOOR) <= release_number(minimum) <= release_number(release)
+                or release_number(release) < release_number(published)
+                or (release == published and minimum != active_minimum)):
+            return {"ok": False}
+        with tempfile.NamedTemporaryFile(mode="w", dir=POLICY.parent, delete=False) as file:
+            json.dump(dict(minimum=minimum, release=release), file)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(file.name, POLICY)
+        published = release
+        active_minimum = minimum
+        logger.info("event=minimum_activated")
+    return dict(ok=True, minimum=active_minimum, floor=FLOOR, release=published)
 
 
 def index(uid: str) -> bytes:
@@ -61,6 +106,8 @@ async def accounts() -> list:
 async def operate(data: dict) -> dict:
     """Apply a confirmed operation once. Reject stale session or role selections."""
     action, uid = data.get("action"), data.get("id")
+    if action in ("client_policy", "activate_minimum"):
+        return client_policy(data)
     if action == "accounts":
         return {"ok": True, "accounts": await accounts()}
     if action not in ("role", "ban", "unban", "disconnect") or not isinstance(uid, str):

@@ -5,7 +5,7 @@ import sys
 
 from PyQt6.QtCore import QSettings, QSize, Qt, QThread, QTimer
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QInputDialog, QLabel, QLineEdit, QMainWindow,
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QGridLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
                              QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QWidget)
 
 from client import __version__, updates
@@ -13,10 +13,13 @@ from client.message_actions import DeleteDialog, InlineEdit, message_card, messa
 from client.state import State
 from client.transport import ENDPOINT
 from client.widgets import (STYLE, Composer, button, card, decode_icon, encode_icon, label,
-                            panel, pick_emoji, profile_avatar, scroll)
+                            panel, pick_emoji, profile_avatar, scroll, voice_icon)
 from client.worker import Worker
 
 ERRORS = {
+    "voice_full": "This voice channel already has eight participants.",
+    "voice_busy": "Leave your current voice channel first.",
+    "voice_unavailable": "Voice is unavailable. Try again later.",
     "signed_out": "An operator ended this session. You can log in again.",
     "banned": "This account is suspended. Contact the server operator.",
     "rate_limited": "Too many requests. Wait a moment and try again.",
@@ -141,6 +144,7 @@ class Window(QMainWindow):
 
     def login_view(self, register: bool | None = None, error: str = "", user: str = "") -> None:
         """Show the entry menu or one dedicated form, with no cross-mode submission."""
+        self.call = self.joining = None
         self.read_timer.stop()
         self.pending_read = None
         self.last_read = {}
@@ -286,7 +290,9 @@ class Window(QMainWindow):
             if event == "ready":
                 self.worker.submit()
             return
-        if event == "closed":
+        if event in ("voice", "voice_end"):
+            self.voice_event(event, info)
+        elif event == "closed":
             self.failure = ERRORS.get(info["code"], "Could not connect to the server.")
             if self.registering is None or info["code"] == "in_use":
                 self.registering = False
@@ -303,6 +309,9 @@ class Window(QMainWindow):
             if not self.refresh.isActive():
                 self.refresh.start()
         elif event == "denied":
+            if info["op"] == "voice_join":
+                self.joining = None
+                self.statusBar().clearMessage()
             if info["op"] == "get_avatars":
                 self.fetching_profiles = False
                 return
@@ -349,6 +358,11 @@ class Window(QMainWindow):
             had_picture = self.state.user in self.versions
             previous, requests = self.state.unread, self.state.requests()
             self.state.update(data)
+            if self.call and not self.voice_channel():
+                self.worker.audio("leave")
+                self.call = None
+                if self.state.page == "voice":
+                    self.state.select("friends")
             self.update_profiles(data)
             visible = self.state.stream() if self.at_end() else ""
             incoming = any(key != visible and last > previous.get(key, [0, 0])[1]
@@ -660,6 +674,19 @@ class Window(QMainWindow):
                                            [f"channel:{channel['id']}"]))
             if space["role"] != "member":
                 items.addWidget(button("+  Channel", partial(self.ask, "channel", "name", "New channel", space=space["id"])))
+            if "voice_channels" in space:
+                items.addSpacing(12)
+                items.addWidget(label("VOICE CHANNELS", "section"))
+                for channel in space["voice_channels"]:
+                    active = self.call and channel["id"] == self.call["channel"]
+                    title = f"◖   {channel['name']}   ·   {len(channel['people'])}/8"
+                    items.addWidget(button(title, partial(self.join_voice, channel["id"]),
+                                           "selected" if active else "nav"))
+                    for name in channel["people"]:
+                        items.addWidget(label("       " + name))
+                if space["role"] != "member":
+                    items.addWidget(button("+  Voice channel", partial(
+                        self.ask, "voice_create", "name", "New voice channel", space=space["id"])))
         elif space:
             items.addWidget(self.badge(button("Chat", partial(self.navigate, "channel", channel=space["channels"][0]["id"]),
                                    "selected" if s.page == "channel" else "nav"),
@@ -680,7 +707,7 @@ class Window(QMainWindow):
                                            "selected" if s.target.get("user") == link["name"] else "nav"), ["dm:" + link["name"]]))
         items.addStretch()
         side.addWidget(scroll(listing), 1)
-        side.addWidget(label("●   " + s.user, "online"))
+        side.addWidget(self.account_panel())
         if not space:
             side.addWidget(button("Settings", partial(self.navigate, "settings"), "nav"))
         main, self.body = panel(padding=22)
@@ -696,9 +723,127 @@ class Window(QMainWindow):
             if editing and self.editor:
                 self.editor.setFocus()
                 self.timeline.ensureWidgetVisible(self.editor)
+        elif s.page == "voice":
+            self.heading(self.voice_channel()["name"], [])
+            self.grid_view = scroll(QWidget())
+            self.body.addWidget(self.grid_view, 1)
         else:
             self.lists()
+        if self.call:
+            self.paint_voice()
         self.update_badges()
+        self.paint_profiles()
+
+    def account_panel(self) -> QWidget:
+        """Keep call status and device controls together beside the current profile."""
+        account, identity = panel("myAccount", horizontal=True)
+        identity.setSpacing(4)
+        identity.addWidget(profile_avatar(self.state.user, True))
+        username = label(self.state.user, "brand" if self.call else "online")
+        identity.addWidget(username, 1)
+        if not self.call:
+            return account
+        username.setStyleSheet("font-size:14px;")
+        username.setWordWrap(False)
+        username.setToolTip(self.state.user)
+        username.setText(username.fontMetrics().elidedText(self.state.user, Qt.TextElideMode.ElideRight, 64))
+        bar, controls = panel("callBar", padding=9)
+        top, row = panel(horizontal=True)
+        title, lines = panel()
+        lines.setSpacing(1)
+        open_call = partial(self.join_voice, self.call["channel"])
+        lines.addWidget(button("Voice connected", open_call, "callTitle"))
+        server = next(s for s in self.state.spaces if s["id"] == self.call["space"])
+        path = self.voice_channel()["name"] + " / " + server["name"]
+        channel = label("", "callChannel")
+        channel.setWordWrap(False)
+        channel.setToolTip(path.replace("<", "‹"))
+        channel.setText(channel.fontMetrics().elidedText(path, Qt.TextElideMode.ElideRight, 130))
+        lines.addWidget(channel)
+        row.addWidget(title, 1)
+        leave = button("", partial(self.worker.audio, "leave"), "voiceAction")
+        voice_icon(leave, "leave", "Leave voice")
+        row.addWidget(leave)
+        controls.addWidget(top)
+        divider, _ = panel("callLine")
+        divider.setFixedHeight(1)
+        controls.addWidget(divider)
+        self.mic = button("", partial(self.worker.audio, "mic"), "voiceAction")
+        self.listen = button("", partial(self.worker.audio, "deafen"), "voiceAction")
+        identity.addWidget(self.mic)
+        identity.addWidget(self.listen)
+        controls.addWidget(account)
+        return bar
+
+    def voice_channel(self) -> dict | None:
+        """Resolve the current call against the latest membership snapshot."""
+        return next((c for space in self.state.spaces if space["id"] == self.call["space"]
+                     for c in space.get("voice_channels", []) if c["id"] == self.call["channel"]), None)
+
+    def join_voice(self, channel: int) -> None:
+        """Return to an existing call or request a muted connection."""
+        if self.call and channel == self.call["channel"]:
+            self.navigate("voice", space=self.call["space"])
+        elif self.call:
+            self.notice(ERRORS["voice_busy"])
+        elif not self.joining:
+            self.joining = channel
+            self.statusBar().showMessage("Joining voice with microphone off…")
+            self.change("voice_join", channel=channel)
+
+    def voice_event(self, event: str, info: dict) -> None:
+        """Keep media active while browsing other chats."""
+        self.statusBar().clearMessage()
+        self.joining = None
+        first = not self.call
+        if event == "voice_end":
+            self.call = None
+            space = self.state.space()
+            if self.state.page == "voice" and space:
+                self.navigate("channel", channel=space["channels"][0]["id"])
+            elif not first:
+                self.render()
+            if info["failed"]:
+                self.notice(ERRORS["voice_unavailable"])
+            return
+        self.call = info
+        if not self.voice_channel():
+            self.call = None
+            self.worker.audio("leave")
+        elif first:
+            self.join_voice(info["channel"])
+        else:
+            self.paint_voice()
+
+    def paint_voice(self) -> None:
+        """Refresh controls and show connected participants, including muted speakers."""
+        voice_icon(self.mic, "mic", "Unmute" if self.call["muted"] else "Mute", self.call["muted"])
+        self.mic.setEnabled(not self.call["deaf"])
+        voice_icon(self.listen, "listen", "Listen" if self.call["deaf"] else "Deafen", self.call["deaf"])
+        if self.state.page != "voice":
+            return
+        content = QWidget()
+        grid = QGridLayout(content)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(12)
+        people = self.call["people"]
+        columns = 3 if len(people) > 4 and self.width() >= 1000 else min(2, len(people))
+        center = Qt.AlignmentFlag.AlignCenter
+        for index, person in enumerate(people):
+            tile, layout = panel("speaking" if person["speaking"] else "voiceTile", padding=12)
+            tile.setMinimumHeight(146)
+            avatar = profile_avatar(person["name"])
+            avatar.setFixedSize(64, 64)
+            avatar.setScaledContents(True)
+            avatar.setStyleSheet("border-radius:32px; font-size:20px;")
+            layout.addStretch()
+            layout.addWidget(avatar, 0, center)
+            layout.addWidget(label(person["name"], "brand"), 0, center)
+            status = "Muted" if person["muted"] else "Speaking" if person["speaking"] else "Listening"
+            layout.addWidget(label(status, "online" if person["speaking"] else "section"), 0, center)
+            layout.addStretch()
+            grid.addWidget(tile, index // columns, index % columns)
+        self.grid_view.setWidget(content)
         self.paint_profiles()
 
     def heading(self, text: str, actions: list) -> None:
@@ -778,12 +923,15 @@ class Window(QMainWindow):
                 rows.addWidget(button("Leave", partial(self.confirm, "Leave this conversation?", "leave", space=sid), "danger"))
         else:
             self.heading("Settings", [])
-            rows.addWidget(card(s.user, "Server 4  ·  " + self.url, [("Log out", self.worker.submit, "danger")], profile=True))
-            if self.supports_profiles:
-                actions = [("Choose picture", self.choose_icon, "primary")]
-                if s.user in self.versions:
-                    actions.append(("Remove", partial(self.confirm, "Remove profile picture?", "set_avatar", icon=None)))
-                rows.addWidget(card("Profile picture", "Visible to friends and shared group and server members.", actions))
+            rows.addWidget(card(s.user, "", [("Log out", self.worker.submit, "danger")], profile=True))
+            actions = [("Choose picture", self.choose_icon, "primary")]
+            if s.user in self.versions:
+                actions.append(("Remove", partial(self.confirm, "Remove profile picture?", "set_avatar", icon=None)))
+            detail = ("Visible to friends and shared group and server members." if self.supports_profiles
+                      else "Profile uploads are unavailable on this connection.")
+            picture = card("Profile picture", detail, actions)
+            picture.findChild(QPushButton).setEnabled(self.supports_profiles)
+            rows.addWidget(picture)
             for key, text in [("compact", "Compact messages"), ("time", "Show timestamps"),
                               ("notifications", "Desktop notifications while SuperApp is in the background")]:
                 box = QCheckBox(text)

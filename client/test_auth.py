@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
+from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QWidget
 
 from client.state import State
 from client.window import Window
@@ -209,6 +209,10 @@ class AuthTests(unittest.TestCase):
         w.state = State("ada")
         w.update_profiles({"avatars": {}})
         w.navigate("settings")
+        texts = [row.text() for row in w.centralWidget().findChildren(QLabel)]
+        self.assertFalse(any(w.url in text or "Server 4" in text for text in texts))
+        account = w.centralWidget().findChild(QWidget, "myAccount")
+        self.assertEqual(account.findChild(QLabel, "avatar").property("profileName"), "ada")
         encoded = "A" * 12288
         with patch("client.window.QFileDialog.getOpenFileName", return_value=("test.png", "")), \
                 patch("client.window.encode_icon", return_value=encoded), \

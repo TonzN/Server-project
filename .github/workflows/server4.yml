@@ -23,7 +23,7 @@ jobs:
           cache: pip
           cache-dependency-path: client/requirements.txt
       - run: python -m pip install -r client/requirements.txt
-      - run: python -m unittest client.test_auth client.test_updates -v
+      - run: python -m unittest client.test_auth client.test_updates client.test_voice -v
 
   server4:
     runs-on: ubuntu-24.04

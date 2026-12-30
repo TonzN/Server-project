@@ -2,7 +2,7 @@
 
 Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
 See the [panel gallery](README.md#server-4-control-panel) and [December update](blog/30-12-2026.md). Screenshots use synthetic data.
-0.2.4 deployed with migration 004. **Pending 005_space_icons.sql, 006_profile_images.sql and tools/social_grants.sql** before backend deployment. See [space settings](server4/docs/phase4.md#space-settings-and-presence) and [client changes](client/README.md). Refresh client dependencies for emoji.
+2026-12-30: migrations 001–007 and grants applied after verified backup. Server 4 bundle e04b2283995673a1 and LiveKit 1.14.1 deployed. [Voice setup](ops/livekit/README.md) covers relay checks. Test two real devices before client release. Refresh client requirements.
 Verified 0.2.3 update download, live WSS login and private account listing. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
