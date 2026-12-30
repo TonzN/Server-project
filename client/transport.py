@@ -1,11 +1,13 @@
 """Single-reader WSS transport. No GUI or filesystem access."""
 import asyncio
+from pathlib import Path
+import sys
 from collections.abc import Callable
 
 import websockets
 
 from client import __version__
-from client.contracts import ClientError, packet, result, unpack
+from client.contracts import ClientError, build_proof, file_mark, packet, result, unpack
 
 ENDPOINT = "wss://vps-5510.onecom-cloud.one/ws"
 
@@ -13,6 +15,12 @@ ENDPOINT = "wss://vps-5510.onecom-cloud.one/ws"
 async def session(url: str, user: str, password: str, register: bool,
                   commands: asyncio.Queue, emit: Callable) -> None:
     """Authenticate, serialize requests and route unsolicited events separately."""
+    mark = None
+    if getattr(sys, "frozen", False):
+        try:
+            mark = await asyncio.to_thread(file_mark, Path(sys.executable))
+        except OSError:
+            raise ClientError("build_required") from None
     async with websockets.connect(url, open_timeout=8, close_timeout=2, max_size=2**22) as ws:
         token, tag = unpack(await asyncio.wait_for(ws.recv(), 8))
         if tag != "join_protocol" or not token:
@@ -37,12 +45,15 @@ async def session(url: str, user: str, password: str, register: bool,
             value, received = await asyncio.wait_for(receive(), 8)
             if received != label:
                 raise ClientError("protocol")
-            if value in ("update_required", "rate_limited", "unauthorized"):
+            if value in ("update_required", "build_required", "rate_limited", "unauthorized"):
                 raise ClientError(value)
             return value
 
         credentials = dict(username=user, password=password, client_version=__version__)
-        if await call("create_user" if register else "veus", credentials) != "1":
+        action = "create_user" if register else "veus"
+        if mark:
+            credentials["build_proof"] = build_proof(mark, token, action, __version__, user)
+        if await call(action, credentials) != "1":
             raise ClientError("registration" if register else "login")
         loop = asyncio.get_running_loop()
 
@@ -54,6 +65,8 @@ async def session(url: str, user: str, password: str, register: bool,
             delay = ttl if reply.get("final") else ttl - min(300, ttl / 2)
             return reply["token"], loop.time() + delay, bool(reply.get("final"))
 
+        if mark:
+            credentials["build_proof"] = build_proof(mark, token, "set_user", __version__, user)
         setup = await call("set_user", credentials)
         if setup == "banned":
             raise ClientError("banned")

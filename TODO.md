@@ -2,8 +2,13 @@
 
 ## Next development tasks
 
+- [x] Review Server 4 WebSocket authorization and add regression tests for denied actions.
+- [x] Prepare automatic release-file checks for the first mandatory release.
+- [ ] Owner rollout with updated panel and server. Test a packaged Windows login and verify release activation before inviting testers.
+- [x] Remove seven obsolete WebSocket actions for DM, presence and history. See [access rules](server4/docs/websocket-access.md).
+
 - [x] Add inline edits, shared message previews, Unicode emoji, member presence, personal profile pictures, server icons and renaming.
-- [x] Align the roster with the right edge and group server members by role.
+- [x] Align the roster with the right edge and group server members by role. Prevent a temporary roster window on navigation.
 - [x] Add reviewed database upgrades, grant repair and confirmed archive cleanup to the panel.
 - [x] Add configurable signed minimum and post-publication activation for new logins.
 - [x] Add server voice channels and muted audio controls with an eight-person limit.

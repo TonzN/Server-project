@@ -2,7 +2,7 @@
 
 Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
 See the [panel gallery](README.md#server-4-control-panel) and [December update](blog/30-12-2026.md). Screenshots use synthetic data.
-2026-12-30: migrations 001–007 and grants applied after verified backup. Server 4 bundle e04b2283995673a1 and LiveKit 1.14.1 deployed. [Voice setup](ops/livekit/README.md) covers relay checks. Test two real devices before client release. Refresh client requirements.
+2026-12-30: migrations 001–007 and grants applied after verified backup. Server 4 bundle e04b2283995673a1 and LiveKit 1.14.1 deployed. [Voice setup](ops/livekit/README.md) covers relay checks. Test two real devices before client release. Refresh client requirements. The local roster popup fix is covered by `AuthTests.test_sidebar`.
 Verified 0.2.3 update download, live WSS login and private account listing. See [TODO](TODO.md) for
 next tasks and [setup](server4/README.md) for commands. The owner wants
 incremental changes and prior approval for architecture decisions.
@@ -22,7 +22,8 @@ New PyQt6 desktop app lives in [client/](client/README.md). Run from repo
 root with `python -m client`. Keep the old main checkout and EXE intact.
 Windows build: `python -m tools.build_client` writes a versioned EXE to dist/.
 Select affected desktop tests. For the right-hand member panel, start with `client.test_auth.AuthTests.test_sidebar` and `test_space_settings`.
-Minimum 0.2.4. Migrations 001–006 and private positions.key required.
+Minimum floor 0.2.4. Migrations 001–007 and private positions.key required.
+See [WebSocket access review](server4/docs/websocket-access.md). Seven legacy DM, presence and history keys removed locally. File verification is local only. Update panel and backend together before publication. First mandatory release blocks source clients on that service.
 See [session and unread rules](server4/docs/session-and-unread.md). See [signed update workflow](client/README.md) before releasing.
 
 - SSH-only accounts: server4/operator_controls.py. [Deployment and roles](server4/README.md#deployment-and-users).

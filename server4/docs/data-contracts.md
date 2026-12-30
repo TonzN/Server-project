@@ -19,8 +19,8 @@ persistent social conversations and in-memory rooms.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `v` | integer, exactly `1` | Packet schema version (defaults to 1) |
-| `action` | string | Key in `config["function_keys"]`, e.g. `ping`, `join_room` |
-| `data` | any JSON value | Handler-specific payload; e.g. `["alice"]` for join_room |
+| `action` | string | Configured action such as `ping` or `social`, or the transport command `renew_token` |
+| `data` | any JSON value | Handler-specific payload such as `{"op":"sync"}` for social |
 | `tag` | string | Client-supplied correlation identifier, echoed in reply |
 | `token` | JWT string or null | Server-generated token, used to obtain session |
 
@@ -138,59 +138,13 @@ if room and "bob" in room["users"]:
 Do not directly modify registries from a new module if a manager function
 already exists.
 
-## 6. DM send and message storage
-Client command `message_user` expects `data=["bob", "hello"]`.
-The sender is the authenticated session's `name`. A successful real-time push
-uses an envelope described in section 2. Persistent messages are inserted with:
+## 6. Direct messages
 
-```python
-await db_add_message(["alice", "bob", "hello"])
-```
+Use `social` with `{"op":"send","user":"bob","body":"hello"}`. The server checks the friendship, stores the post and notifies connected clients after commit. Offline recipients can fetch messages when they reconnect.
 
-The SQL inserts `(sender, receiver, message)`; PostgreSQL supplies other
-columns (such as `message_id` and `timestamp`, if configured). Fetch:
+## 7. History
 
-```python
-history = await db_get_messages_from_user_to("alice", "bob")
-for record in history or []:
-    print(record["sender"], record["message"])
-```
-
-The current code returns before storing if the recipient is offline or not in
-the active DM room. A failed send skips persistence.
-
-## 7. Group and chat history
-`GroupChat("global")` has `name` (string), and `users` (dictionary keyed
-by username). Add via `group.add_user({"name":"alice"})` and remove via
-`group.remove_user("alice")`.
-
-After login, `get_id` ignores its data and returns the session ID prefixed
-with #, for example `#00001`. Use an empty list as data.
-
-| Action | Data | History label in user |
-| --- | --- | --- |
-| pull_chat_history | ["global"] after join_group_chat | Group name |
-| pull_all_chat_history | [] | Requesting username |
-| pull_user_chat_history_to_user | ["bob"] | Peer username |
-
-The new group action checks membership and subscription, then orders by
-timestamp and message_id. An empty group returns an empty message list.
-Invalid input, unauthenticated callers and non-members receive
-`pull_group_chat_history->invalid data`, `pull_group_chat_history->invalid token`
-and `pull_group_chat_history->not in group` respectively. Query failures
-and ambiguous receivers return `pull_group_chat_history->Did not send request`.
-
-`build_history` copies asyncpg records into dictionaries, converting datetime
-timestamps to ISO 8601 strings. A DM history payload resembles
-
-```python
-{"user": "bob", "message": [{"sender":"alice", "receiver":"bob",
-    "message":"hello", "timestamp":"2026-10-12T15:00:00"}], "signal":"chat"}
-```
-
-Actual keys depend on the PostgreSQL table schema. History replies contain
-the string representation of this object in data[0]. Live pushes carry the
-object directly and retain the extra top-level signals field for groups.
+Use `social` with `{"op":"history","user":"bob"}` for a friend or a channel ID in place of the user for a joined space. Global chat uses `{"op":"global_history"}` after joining global. Posts are returned in ascending message ID order within each page. See [social operations](phase4.md) and [retired keys](websocket-access.md#retired-websocket-actions).
 
 ## 8. Extending data safely
 Add a field to the appropriate internal TypedDict in `data_contracts.py`,

@@ -10,12 +10,7 @@ Legacy DM and global room state belongs to `group_manager.py`.
 | `_user_room2` | `str(sorted([sender, receiver]))` | room ID |
 | `_room_invites` | username | dict mapping invite keys to room IDs |
 
-`request_manager.py` still exposes the **same** externally dispatched
-`join_room`, `leave_room`, `join_group_chat`, `leave_group_chat`
-handlers, but imports room primitives from `group_manager.py`. This retains
-all positional request formats and return values. `message_manager.py`
-uses `group_manager` for group lookups and automated DM assignments.
-`database_manager.py` focuses on online sessions and PostgreSQL.
+Only global group join and leave are exposed as room commands. Legacy two-user room functions remain internal. Current DMs use the [friendship and post model](phase4.md).
 
 ## Disconnect and recovery
 

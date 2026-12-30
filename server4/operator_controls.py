@@ -22,6 +22,7 @@ POLICY = Path.home() / ".config/server4/client-policy.json"
 FLOOR = config["minimum_client_version"]
 published = "0.0.0"
 active_minimum = FLOOR
+approved_builds: dict[str, str] = {}
 
 
 def release_number(value: str) -> tuple:
@@ -33,33 +34,66 @@ def release_number(value: str) -> tuple:
 
 def load_policy() -> None:
     """Recover the last activated release across code deployments."""
-    global published, active_minimum
+    global published, active_minimum, approved_builds
     if POLICY.exists():
         saved = private_file(POLICY)
         if release_number(saved["minimum"]) > release_number(saved["release"]):
             raise ValueError("Invalid client policy")
+        builds = saved.get("builds", {})
+        if (not isinstance(builds, dict) or (builds and saved["release"] not in builds)
+                or any(not release_number(saved["minimum"]) <= release_number(number) <= release_number(saved["release"])
+                       or not valid_mark(mark) for number, mark in builds.items())):
+            raise ValueError("Invalid release markers")
+        approved_builds = builds
         published = saved["release"]
         active_minimum = max(FLOOR, saved["minimum"], key=release_number)
 
 
+def valid_mark(value: object) -> bool:
+    """Accept only canonical digest strings from the release workflow."""
+    return isinstance(value, str) and bool(re.fullmatch("[0-9a-f]{64}", value))
+
+
+def approved_client(data: dict, challenge: str, action: str) -> bool:
+    """Check a public artifact proof after rollout. This is not process attestation."""
+    if not approved_builds:
+        return True
+    version, proof = data["client_version"], data.get("build_proof")
+    mark = approved_builds.get(version)
+    if not mark or not valid_mark(proof):
+        return False
+    message = json.dumps(["SuperApp-v1", challenge, action, version, data["username"]], separators=(",", ":"))
+    expected = hmac.digest(bytes.fromhex(mark), message.encode(), "sha256")
+    return hmac.compare_digest(expected, bytes.fromhex(proof))
+
+
 def client_policy(data: dict) -> dict:
     """Read or atomically persist an SSH-approved minimum. Reject stale releases."""
-    global published, active_minimum
+    global published, active_minimum, approved_builds
     if data["action"] == "activate_minimum":
         minimum, release = data.get("minimum"), data.get("release")
-        if (not release_number(FLOOR) <= release_number(minimum) <= release_number(release)
+        mark = data.get("file_mark")
+        if (not valid_mark(mark)
+                or not release_number(FLOOR) <= release_number(minimum) <= release_number(release)
                 or release_number(release) < release_number(published)
-                or (release == published and minimum != active_minimum)):
+                or (approved_builds and release_number(minimum) < release_number(active_minimum))
+                or (release == published and (minimum != active_minimum
+                    or (approved_builds and approved_builds.get(release) != mark)))):
             return {"ok": False}
+        builds = {v: m for v, m in approved_builds.items() if release_number(v) >= release_number(minimum)}
+        if approved_builds or minimum == release:
+            builds[release] = mark
         with tempfile.NamedTemporaryFile(mode="w", dir=POLICY.parent, delete=False) as file:
-            json.dump(dict(minimum=minimum, release=release), file)
+            json.dump(dict(minimum=minimum, release=release, builds=builds), file)
             file.flush()
             os.fsync(file.fileno())
         os.replace(file.name, POLICY)
         published = release
         active_minimum = minimum
+        approved_builds = builds
         logger.info("event=minimum_activated")
-    return dict(ok=True, minimum=active_minimum, floor=FLOOR, release=published)
+    return dict(ok=True, minimum=active_minimum, floor=FLOOR, release=published,
+                file_check=1, enforced=bool(approved_builds))
 
 
 def index(uid: str) -> bytes:

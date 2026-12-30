@@ -1,5 +1,4 @@
 """Exercise real database operations and loopback WebSockets on isolated Ubuntu fixtures."""
-import ast
 import asyncio
 from contextlib import redirect_stdout
 import io
@@ -316,6 +315,70 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.social(a, "revoke", space=sid, user="cy")
         self.assertFalse((await self.social(c, "sync"))["invites"])
 
+    async def test_socket_boundaries(self) -> None:
+        """A different user cannot lend a session, and login cannot switch identities."""
+        first, second = await self.register("ada"), await self.register("bob")
+        for action in sorted(set(server.func_keys) | {"renew_token"}):
+            with self.subTest(action=action):
+                result = await self.call((second[0], first[1]), action, dict(username="ada"))
+                expected = {"ok": False, "error": "unauthorized"} if action == "social" else "unauthorized"
+                self.assertEqual(result, expected)
+        self.assertEqual(await self.call(first, "ping", []), "pong")
+        self.assertEqual(await self.call(second, "ping", []), "pong")
+        await first[0].close()
+        await second[0].close()
+        pending = await self.connect()
+        ada = dict(username="ada", password="fixture-only")
+        bob = dict(username="bob", password="fixture-only")
+        self.assertEqual(await self.call(pending, "set_user", ada), "unauthorized")
+        self.assertEqual(await self.call(pending, "veus", ada), "1")
+        self.assertEqual(await self.call(pending, "set_user", bob), "unauthorized")
+        self.assertEqual(await self.call(pending, "ping", []), "unauthorized")
+        self.assertFalse(server.utils.get_user_profile(pending[1]))
+
+    async def test_social_guards(self) -> None:
+        """Every social operation rejects credentials from another connection."""
+        first, second = await self.register("ada"), await self.register("bob")
+        operations = (
+            "sync set_avatar get_avatars get_icon request accept reject cancel unfriend "
+            "create invite revoke join decline leave remove promote demote rename_space set_icon "
+            "channel rename_channel voice_create voice_join voice_leave global_history "
+            "history send mark_read edit delete"
+        )
+        for op in operations.split():
+            with self.subTest(op=op):
+                await self.social((second[0], first[1]), op, "unauthorized")
+        self.assertFalse((await self.social(second, "sync"))["spaces"])
+
+    async def test_denied_mutations(self) -> None:
+        """Refused changes leave the account, conversation and roster intact."""
+        owner, member = await self.register("ada"), await self.register("bob")
+        await self.social(owner, "create", kind="server", name="Club")
+        space = (await self.social(owner, "sync"))["spaces"][0]
+        sid, cid = space["id"], space["channels"][0]["id"]
+        mid = (await self.social(owner, "send", channel=cid, body="fixture"))["id"]
+        for op in ("join", "decline", "leave", "get_icon"):
+            await self.social(member, op, "forbidden", space=sid)
+        for target in (dict(user="ada"), dict(channel=cid)):
+            for op in ("send", "history", "mark_read", "edit", "delete"):
+                with self.subTest(op=op, scope=list(target)):
+                    await self.social(member, op, "forbidden", id=mid, body="changed", **target)
+        await self.social(owner, "invite", space=sid, user="bob")
+        await self.social(member, "join", space=sid)
+        for op in ("rename_space", "rename_channel", "set_icon", "voice_create", "channel",
+                   "invite", "revoke", "promote", "demote", "remove"):
+            with self.subTest(op=op):
+                await self.social(member, op, "forbidden", space=sid, channel=cid, user="ada",
+                                  role="owner", name="changed", icon=None)
+        await self.social(member, "delete", "forbidden", channel=cid, id=mid)
+        current = (await self.social(member, "sync"))["spaces"][0]
+        self.assertEqual(current["role"], "member")
+        self.assertEqual(current["name"], "Club")
+        self.assertEqual(current["channels"], space["channels"])
+        self.assertEqual(current["voice_channels"], [])
+        self.assertEqual((await self.social(owner, "history", channel=cid))["posts"][0]["body"], "fixture")
+        self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM deletion_audit"), 0)
+
     async def test_social_identity(self) -> None:
         """Reject mismatched sockets, bad input and stale membership on reconnect."""
         a, b = await self.register("ada"), await self.register("bob")
@@ -453,6 +516,38 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             await commands.put(None)
             await asyncio.wait_for(task, 5)
 
+    async def test_build_gate(self) -> None:
+        """Exercise both account flows using inert files, never a production signing key."""
+        from client import transport
+        from client.contracts import ClientError, file_mark
+        exe = self.root / "fixture.exe"
+        exe.write_bytes(b"synthetic release")
+        commands = asyncio.Queue()
+        events = []
+
+        async def connect(register: bool) -> None:
+            """Exit after initial sync if the server accepted the file."""
+            await commands.put(None)
+            await asyncio.wait_for(transport.session(self.url, "ada", "fixture-only", register,
+                                                     commands, lambda kind, data: events.append(kind)), 7)
+
+        with patch.object(server.operator_controls, "approved_builds", {transport.__version__: file_mark(exe).hex()}):
+            with self.assertRaisesRegex(ClientError, "build_required"):
+                await connect(True)
+            with patch.object(transport, "sys", type("Frozen", (), {"frozen": True, "executable": str(exe)})):
+                exe.write_bytes(b"modified release")
+                with self.assertRaisesRegex(ClientError, "build_required"):
+                    await connect(True)
+                self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM users"), 0)
+                exe.write_bytes(b"synthetic release")
+                await connect(True)
+                exe.write_bytes(b"modified release")
+                with self.assertRaisesRegex(ClientError, "build_required"):
+                    await connect(False)
+                exe.write_bytes(b"synthetic release")
+                await connect(False)
+            self.assertEqual(events, ["ready", "ready"])
+
     async def test_desktop_transport(self) -> None:
         """Run the actual desktop transport against an isolated WebSocket listener."""
         from client.transport import session
@@ -589,25 +684,34 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         client = await self.existing_user("ada")
         self.assertIs(server.utils.get_user_profile(client[1])["socket"], db.get_user("ada"))
 
+    async def test_retired_actions(self) -> None:
+        """Legacy commands never dispatch, even for authenticated accounts."""
+        ada, bob = await self.register("ada"), await self.register("bob")
+        retired = {
+            "join_room": ["bob"], "leave_room": [], "message_user": ["bob", "fixture"],
+            "pull_user_chat_history_to_user": ["bob"], "show_online_users": [],
+            "pull_all_chat_history": [], "pull_chat_history": ["global"],
+        }
+        with patch.object(server, "dispatch_action") as handler:
+            for action, data in retired.items():
+                with self.subTest(action=action):
+                    self.assertEqual(await self.call(ada, action, data), f"invalid action: {action} | False")
+            handler.assert_not_called()
+        self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM messages"), 0)
+        self.assertFalse((await self.social(ada, "sync"))["links"])
+        await self.social(ada, "request", user="bob")
+        self.assertFalse((await self.social(ada, "sync"))["links"][0]["online"])
+        await self.social(bob, "accept", user="ada")
+        self.assertTrue((await self.social(ada, "sync"))["links"][0]["online"])
+        await self.social(ada, "unfriend", user="bob")
+        await self.social(ada, "send", "forbidden", user="bob", body="fixture")
+        await self.social(ada, "history", "forbidden", user="bob")
+        self.assertFalse((await self.social(ada, "sync"))["links"])
+
     async def test_chat(self) -> None:
-        """Verify DM and group delivery, offline behavior and stored history."""
+        """Global delivery and storage remain available through the desktop protocol."""
         ada = await self.existing_user("ada")
         bob = await self.existing_user("bob")
-        self.assertEqual(await self.call(ada, "message_user", ["away", "a"]), "away is not online")
-        self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM messages"), 0)
-        for client, peer in ((ada, "bob"), (bob, "ada")):
-            self.assertIn("success", await self.call(client, "join_room", [peer]))
-        self.assertEqual(await self.call(ada, "message_user", ["bob", "b"]), "Sent message to bob")
-        dm = json.loads(await asyncio.wait_for(bob[0].recv(), 3))["data"]
-        self.assertEqual(dm, [{"user": "ada", "message": "b", "signal": "chat"}, "chat"])
-        history = await db.db_get_messages_from_user_to("bob", "ada")
-        self.assertEqual([r["message"] for r in history], ["b"])
-        self.assertIs(history[0]["encrypted"], False)
-        self.assertEqual(history[0]["version"], 1)
-        self.assertIsNone(history[0]["timestamp"].tzinfo)
-        dm_history = ast.literal_eval(await self.call(ada, "pull_user_chat_history_to_user", ["bob"]))
-        self.assertEqual(dm_history["user"], "bob")
-        self.assertEqual([r["message"] for r in dm_history["message"]], ["b"])
         for client in (ada, bob):
             self.assertEqual(await self.call(client, "join_group_chat", ["global"]), "join_group_chat->success")
         self.assertEqual(await self.call(bob, "message_group", ["global", "c"]), "Sent message to global")
@@ -615,9 +719,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(push, [{"user": "[global]bob", "message": "c", "signal": "chat"}, "chat"])
         rows = await db.db_get_messages_from_user_to("bob", "global")
         self.assertEqual([r["message"] for r in rows], ["c"])
-        legacy = ast.literal_eval(await self.call(ada, "pull_all_chat_history", []))
-        self.assertEqual(legacy["user"], "ada")
-        self.assertEqual([r["message"] for r in legacy["message"]], ["c"])
+        history = await self.social(ada, "global_history")
+        self.assertEqual([row["body"] for row in history["posts"]], ["c"])
 
     async def test_get_id(self) -> None:
         """The authenticated account determines the ID even with unrelated input."""
@@ -625,16 +728,11 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call(client, "get_id", ["bob"]), "#00001")
 
     async def test_group_history(self) -> None:
-        """Only joined group history is visible, ordered by time then message ID."""
+        """Global history requires a current subscription and follows message ID order."""
         client = await self.existing_user("ada")
-        action = "pull_chat_history"
-        denied = "pull_group_chat_history->not in group"
-        self.assertEqual(await self.call(client, action, ["global"]), denied)
+        await self.social(client, "global_history", "forbidden")
         await self.call(client, "join_group_chat", ["global"])
-        self.assertEqual(await self.call(client, action, []), "pull_group_chat_history->invalid data")
-        self.assertEqual(await self.call(client, action, ["bob"]), denied)
-        empty = ast.literal_eval(await self.call(client, action, ["global"]))
-        self.assertEqual(empty, {"user": "global", "message": [], "signal": "chat"})
+        self.assertEqual((await self.social(client, "global_history"))["posts"], [])
         await self.pool.execute("""
             INSERT INTO messages (sender, receiver, message, timestamp) VALUES
             ('ada', 'global', 'second', '2026-01-02T00:00:00Z'),
@@ -642,11 +740,14 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             ('bob', 'global', 'first', '2026-01-01T00:00:00Z'),
             ('ada', 'global', 'third', '2026-01-02T00:00:00Z')
         """)
-        history = ast.literal_eval(await self.call(client, action, ["global"]))
-        self.assertEqual([row["message"] for row in history["message"]], ["first", "second", "third"])
-        self.assertIn("T", history["message"][0]["timestamp"])
-        await self.call(client, "leave_group_chat", "global")
-        self.assertEqual(await self.call(client, action, ["global"]), denied)
+        history = await self.social(client, "global_history")
+        self.assertEqual([row["body"] for row in history["posts"]], ["second", "first", "third"])
+        self.assertIn("T", history["posts"][0]["sent"])
+        self.assertEqual(await self.call(client, "leave_group_chat", "global"), "leave_group_chat->success")
+        await self.social(client, "global_history", "forbidden")
+        await client[0].close()
+        fresh = await self.sign_in("ada")
+        await self.social(fresh, "global_history", "forbidden")
 
     async def test_global_reconnect(self) -> None:
         """A disconnected member cannot block delivery or rejoining with a new socket."""
@@ -668,16 +769,12 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call(bob, "message_group", ["global", "two"]), "Sent message to global")
         push = json.loads(await asyncio.wait_for(ada[0].recv(), 3))["data"]
         self.assertEqual(push[0]["message"], "two")
-        for client, peer in ((ada, "bob"), (bob, "ada")):
-            self.assertIn("success", await self.call(client, "join_room", [peer]))
-        self.assertFalse(groups.get_group("global").users)
         await ada[0].close()
         for _ in range(50):
             if not db.get_user("ada"):
                 break
             await asyncio.sleep(0.05)
-        room = groups.get_2user_room(groups.get_2user_room_id("ada", "bob"))
-        self.assertEqual(room["active_users"], {"bob"})
+        self.assertEqual(set(groups.get_group("global").users), {"bob"})
 
     async def test_aborted_disconnect_and_delayed_cleanup(self) -> None:
         """Recover even when a transport abort bypasses the entire disconnect callback."""
@@ -717,8 +814,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.call(ada, "join_group_chat", ["global"])
         await db.db_add_user_profile(["global", "dummy", "02", "basic", "normal"])
         await db.db_add_message(["ada", "global", "fixture"])
-        self.assertEqual(await self.call(ada, "pull_chat_history", ["global"]),
-                         "pull_group_chat_history->Did not send request")
+        self.assertEqual((await self.social(ada, "global_history"))["posts"], [])
 
     async def test_duplicate_login_keeps_current_member(self) -> None:
         """Reject a second live connection without clearing the first membership."""

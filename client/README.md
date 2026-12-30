@@ -24,7 +24,7 @@ Right-click your own message to **Edit message**, **Copy text** or **Delete mess
 
 Use the smiley inside the message field or beside the edit controls. Search by English name and click a result. Typing the final colon in `:smile:`, `:heart:` or `:thumbsup:` inserts the Unicode character at the cursor. Unknown codes stay as text. Windows supplies the glyphs, so some newer characters and flags may display differently across devices. Install the updated [client dependencies](requirements.txt) before running or packaging the client.
 
-Click **Members** at the top of the chat to hide or show the panel on the right and resize the chat. The panel sits flush with the right edge. Servers list the owner first, then administrators and members. Within each role, online users come first, then names in alphabetical order. Group chats keep one list. Each group or server remembers its own choice until logout. A green dot on the avatar means online, gray means offline. Hover for the status. Presence updates on sync, normally within 20 seconds. Use **Manage members** at the bottom of that panel for invitations and roles, or **Member details** as a regular member.
+Click **Members** at the top of the chat to hide or show the panel on the right and resize the chat. The panel opens directly inside the chat, flush with the right edge. Servers list the owner first, then administrators and members. Within each role, online users come first, then names in alphabetical order. Group chats keep one list. Each group or server remembers its own choice until logout. A green dot on the avatar means online, gray means offline. Hover for the status. Presence updates on sync, normally within 20 seconds. Use **Manage members** at the bottom of that panel for invitations and roles, or **Member details** as a regular member.
 
 Use **Settings → Choose picture** to preview and share a profile picture. **Remove** restores your initials. Friends and people in your groups and servers can see your picture, including beside your messages. Other users see initials. Only a cropped 48 × 48 image is uploaded. Previously downloaded copies cannot be recalled.
 
@@ -81,6 +81,10 @@ The [builder](../tools/build_client.py) writes `dist/SuperApp-<version>.exe`. Ke
 The [signing tool](../tools/sign_client.py) requires the publisher's existing Windows account and DPAPI-protected private key outside Git. Upload the EXE and `dist/SuperApp-Windows.json` together to a GitHub release tagged `v<version>`. Do not modify the files after signing.
 
 Deploy the policy-aware Server 4 first. Leave Minimum blank to keep the current login requirement. After publication the panel verifies the public signed manifest and executable, then activates the minimum over SSH for new logins without restarting. If activation fails, retry in the same panel session. See [release verification](../docs/architecture.md#releases-and-verification).
+
+## Release admission
+
+After the first mandatory publication with the updated panel and backend, use the official Windows executable for registration and login. No manual device approval is required. Running from Python remains available against isolated development servers. If a published build is rejected, check the panel activation result before publishing again. See [file verification and limitations](../server4/docs/websocket-access.md).
 
 ## Voice and profiles
 

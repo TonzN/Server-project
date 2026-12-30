@@ -1,10 +1,28 @@
 """Wire format shared by the desktop transport and its tests."""
+import hashlib
+import hmac
 import json
+from pathlib import Path
 from typing import Any
 
 
 class ClientError(Exception):
     """A code safe for presentation without exposing packet contents."""
+
+
+def file_mark(path: Path) -> bytes:
+    """Compute a release marker from the complete file, distinct from the public manifest digest."""
+    digest = hashlib.sha256(b"SuperApp-file-v1\0")
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.digest()
+
+
+def build_proof(mark: bytes, challenge: str, action: str, version: str, user: str) -> str:
+    """Bind a public-file possession check to this handshake, not a device identity."""
+    message = json.dumps(["SuperApp-v1", challenge, action, version, user], separators=(",", ":"))
+    return hmac.digest(mark, message.encode(), "sha256").hex()
 
 
 def packet(action: str, data: Any, token: str, tag: str) -> bytes:

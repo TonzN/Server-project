@@ -269,7 +269,10 @@ class Releases(QWidget):
             summary = (f"Publish {kind} release to TonzN/Server-project?\n\n{form['title']}\n"
                        f"v{item.number}   ·   dev-build {item.sha[:12]}\nMinimum client {item.minimum}\n"
                        "After public download verification, apply this minimum to new logins. "
-                       "Existing sessions stay connected. Test releases also affect login.")
+                      "Existing sessions stay connected. Test releases also affect login.")
+            if item.minimum == item.number:
+                summary += ("\n\nRequire the published Windows build for new logins. Older builds and "
+                            "Python development clients will lose access. Future releases keep this check enabled.")
             if confirm(self, "Publish to GitHub", summary):
                 self.requested.emit(dict(task, kind="publish", issues=issues))
         elif task["kind"] in ("publish", "activate"):

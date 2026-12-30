@@ -161,6 +161,9 @@ def build(project: Path, number: str, sha: str, requested: str = "") -> Build:
             sql = sql_source(archive)
             archive.extractall(stage)
         init = stage / "client/__init__.py"
+        transport = stage / "client/transport.py"
+        if not transport.is_file() or "build_proof(" not in transport.read_text(encoding="utf-8"):
+            raise Notice("Push the client with automatic build verification before building.")
         code, count = re.subn(r'(?m)^__version__ = "[0-9.]+"$', f'__version__ = "{number}"',
                               init.read_text(encoding="utf-8"))
         if count != 1:
@@ -205,6 +208,10 @@ def preflight(project: Path, item: Build) -> list[str]:
     if candidate(item.number) != item.sha:
         raise Notice("dev-build moved. Build and sign again from the latest commit.")
     policy = server_policy()
+    if policy.get("file_check") != 1:
+        raise Notice("Deploy Server 4 with automatic build verification before publishing.")
+    if policy["enforced"] and version(item.minimum) < version(policy["minimum"]):
+        raise Notice("The minimum cannot decrease after build verification is enabled.")
     if version(item.minimum) < version(policy["floor"]) or version(item.number) <= version(policy["release"]):
         raise Notice("Check the installed server floor and the last activated release. Build a newer version.")
     return migration_review(project, item)
@@ -225,6 +232,7 @@ def activate(item: Build) -> None:
     if (signed.version, signed.minimum, signed.sha256) != (item.number, item.minimum, item.digest):
         raise Notice("Published metadata differs from the reviewed release.")
     digest = hashlib.sha256()
+    marker = hashlib.sha256(b"SuperApp-file-v1\0")
     size = 0
     with urlopen(asset_url(item.number, signed.filename), timeout=30) as response:
         for block in iter(lambda: response.read(1024 * 1024), b""):
@@ -232,10 +240,12 @@ def activate(item: Build) -> None:
             if size > signed.size:
                 raise Notice("Unexpected public download size.")
             digest.update(block)
+            marker.update(block)
     if size != signed.size or digest.hexdigest() != item.digest:
         raise Notice("Public download verification failed.")
-    policy = server_policy(release=item.number, minimum=item.minimum)
-    if policy["minimum"] != item.minimum or policy["release"] != item.number:
+    policy = server_policy(release=item.number, minimum=item.minimum, file_mark=marker.hexdigest())
+    if (policy["minimum"] != item.minimum or policy["release"] != item.number
+            or policy.get("file_check") != 1 or (item.minimum == item.number and not policy.get("enforced"))):
         raise Notice("Unexpected server policy.")
 
 

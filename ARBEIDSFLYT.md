@@ -73,6 +73,17 @@ på nytt med samme backupkrav. Bruk kun prosjektkode du stoler på.
 
 ## Publiser klienten
 
+**Første gang med automatisk filsjekk** må du bruke det oppdaterte panelet
+(`.\.venv\Scripts\python.exe server_panel.py` fra prosjektmappen eller et nytt panelbygg).
+Installer først oppdatert Server 4 fra **Deployment**. Ingen ny SQL-migrering kreves for filsjekken.
+Bruk gjerne en valgfri release først for å teste appen. Når du publiserer den første
+utgaven med lik **Version** og **Minimum**, krever serveren filbevis etter at panelet
+har verifisert nedlastingen og aktivert versjonen. Dette gjelder også testutgaver.
+Da mister `python -m client` tilgang til denne serveren. Bruk et isolert testmiljø for kildekodeklienten.
+Senere valgfrie oppdateringer beholder godkjente bygg fra og med minsteversjonen.
+Du kan ikke senke minsteversjonen etter aktivering. Ved feil i aktiveringen må du
+beholde paneløkten åpen og trykke **Retry minimum**. Kontroller ny innlogging med EXE-en.
+
 1. Push ønsket kode til `dev-build`. Velg prosjektmappen i **Deployment**.
    Klienten bygges fra siste pushede commit. Denne må også finnes lokalt.
 2. Under **Releases** velger du versjon (f.eks. `0.3.0`), valgfritt navn og notater.

@@ -42,14 +42,7 @@ friends, group chats and server channels. A successful write commits a post
 before refresh notifications. Global chat uses `message_group` for delivery
 and `social.global_history` for paged reads.
 
-## Legacy DM message path
-`message_user(["bob","hello"], token)` obtains the sender from the
-validated session. It checks the recipient's online socket and whether they
-are active in the sender's subscribed DM room. It sends the existing `chat`
-push directly to that socket, **then** calls `logg_message` to insert
-`sender`, `receiver`, `message` into PostgreSQL. Failure before the
-send skips logging. The requester gets a handler result wrapped using its
-original tag.
+The [retired DM and history commands](websocket-access.md#retired-websocket-actions) are outside the WebSocket dispatch maps.
 
 ## Read / write ownership
 - `db_pool_manager`: connection pool.

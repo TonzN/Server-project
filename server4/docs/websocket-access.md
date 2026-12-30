@@ -1,0 +1,48 @@
+# Server 4 WebSocket access review
+
+Scope: Server 4 on dev-build. This is a review of authorization rules and isolated regression coverage. The public service was not probed. The client and its version field are untrusted inputs. Update signing authenticates release metadata to the updater. It does not authenticate the process opening a socket.
+
+## Automatic Windows release check
+
+Until the first verified release whose minimum equals its version, the server retains the previous admission policy. The panel checks the public Ed25519 manifest, executable size and SHA-256 before transmitting the file marker over the operator connection. The private policy file retains approved versions at or above the minimum. Raising the minimum removes older entries. After enforcement begins, the floor cannot be lowered through the panel. A later optional release adds its marker alongside existing supported builds. An activation retry for the same release must match the active policy.
+
+For each login, the packaged client reads its own executable. Both sides use a separate domain-prefixed SHA-256 file digest as the HMAC key. The bootstrap token is a fresh challenge per connection. The proof covers that challenge, action, declared version and username. Both the first credential submission and final setup need their own proof. The first failed login ends an enforced handshake. Old versions receive `update_required`. Unsupported or missing proofs receive `build_required`. Existing authenticated sessions continue until disconnect or expiry.
+
+This is a compatibility barrier for unofficial ports. Anyone with the public file can reproduce the proof. It does not establish process integrity, hardware identity or a trustworthy user. Never grant privileges based on it. Keep signing private keys out of the client. For the limits of shared material in native apps see [RFC 8252 section 8.5](https://www.rfc-editor.org/rfc/rfc8252#section-8.5).
+
+## Entry points
+
+The two async dispatch maps must agree with `function_keys`. The receiver handles renewal separately. Before dispatch, the session checks revocation, credential validity and equality, then the login phase or the established socket and deadline. Each command still needs its own resource checks. A ban blocks final account setup. Operator commands stay behind SSH.
+
+| Action | Authorization boundary |
+| --- | --- |
+| veus, create_user | Bootstrap credential, supported version, account/IP limits. Registration assigns basic privileges server-side. |
+| set_user | Verified name on this socket, password recheck, version, ban and duplicate-session checks. |
+| renew_token, ping | Current session only. Rotation invalidates the previous credential. |
+| get_id, get_permission_level | Current account only. |
+| change_permission_level, kill_server | Legacy keys always deny, including for application admins. |
+| join_group_chat, leave_group_chat, message_group | In-memory group membership and subscription. The desktop uses these for global chat. |
+| social | Rechecks socket ownership and uses the authenticated account for database operations. See below. |
+
+## Social operations
+
+- sync, set_avatar and get_avatars use the session identity and visibility rules. get_icon requires membership.
+- request, accept, reject, cancel and unfriend use the account pair, request direction and current relationship.
+- create assigns the owner. join and decline consume a personal invitation. leave excludes the owner.
+- rename_space, set_icon, promote and demote require ownership. invite, revoke, remove, channel, rename_channel and voice_create require elevated membership, with target-role and space-type restrictions.
+- history, send, mark_read, edit and delete require membership or an accepted friendship. Message changes also check authorship and conversation. global_history and global changes require a global subscription.
+- voice_join requires current server membership and capacity. voice_leave releases only the socket's own reservation. Media uses a separate short-lived grant.
+
+## Retired WebSocket actions
+
+Server 4 rejects these seven keys as unknown actions, including for authenticated accounts. The remaining 12 configured actions and the separate renewal handler keep their existing behavior.
+
+| Retired | Replacement |
+| --- | --- |
+| `join_room`, `leave_room`, `message_user`, `pull_user_chat_history_to_user` | Select a friend locally. Use social send and history with an accepted friendship. |
+| `show_online_users` | Social sync returns presence for accepted friends and shared space members. The full directory stays in the private SSH panel. |
+| `pull_all_chat_history`, `pull_chat_history` | Use global_history after subscribing to global chat. Use social history for channels and group chats. |
+
+Existing records are unchanged. Old DM rows are not imported into the friend inbox. See [OWASP WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html).
+
+The offline action matrix exercises rejection before dispatch. Integration tests use disposable PostgreSQL and loopback sockets. They cover cross-socket denial on social operations, denied writes and persisted state, plus existing positive flows. Neither suite proves that every payload or concurrent interleaving is safe.

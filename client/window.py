@@ -17,6 +17,7 @@ from client.widgets import (STYLE, Composer, button, card, decode_icon, encode_i
 from client.worker import Worker
 
 ERRORS = {
+    "build_required": "This build is not approved. Download the official Windows release and try again.",
     "voice_full": "This voice channel already has eight participants.",
     "voice_busy": "Leave your current voice channel first.",
     "voice_unavailable": "Voice is unavailable. Try again later.",
@@ -606,7 +607,8 @@ class Window(QMainWindow):
         column.addWidget(scroll(content), 1)
         column.addWidget(button("Manage members" if space["role"] != "member" else "Member details",
                                 partial(self.navigate, "members", space=sid, back=self.state.target["channel"])))
-        listing.setHidden(sid in self.collapsed)
+        if sid in self.collapsed:
+            listing.hide()
         return listing
 
     def toggle_members(self, sid: int) -> None:

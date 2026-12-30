@@ -21,14 +21,89 @@ from request_manager import join_group_chat, leave_group_chat, ping
 from security_manager import get_permission_level
 
 
+class SocketAuthorizationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_action_guards(self) -> None:
+        """Reject every protected packet before running handlers or renewing credentials."""
+        actions = set(server.func_keys) | {"renew_token"}
+        self.assertEqual(set(server.AUTH), {"veus", "create_user", "set_user"})
+        data = dict(username="fixture", client_version=server.operator_controls.active_minimum)
+        with patch.object(server.utils, "runtime_settings",
+                          return_value={"SERVER4_JWT_SECRET": secrets.token_urlsafe(48)}), \
+                patch.object(server, "get_user_profile") as profile, \
+                patch.object(server, "dispatch_action", new_callable=AsyncMock) as dispatch, \
+                patch.object(server.Session, "renew") as renew:
+            valid = server.utils.generate_token()
+            other = server.utils.generate_token()
+            expired = server.utils.generate_token(-10)
+            for action in sorted(actions):
+                for case in ("missing", "foreign", "expired", "deadline", "wrong_socket",
+                             "missing_profile", "revoked", "before_login", "repeat_login"):
+                    if case == "before_login" and action in ("veus", "create_user"):
+                        continue
+                    if case == "repeat_login" and action not in server.AUTH:
+                        continue
+                    with self.subTest(action=action, case=case), patch.object(server, "traffic", server.Traffic()):
+                        token = {"missing": None, "foreign": other, "expired": expired}.get(case, valid)
+                        packet = dict(action=action, token=token, data=data, tag="check")
+                        ws = Mock(revoked=case == "revoked", send=AsyncMock(),
+                                  recv=AsyncMock(return_value=json.dumps(packet)))
+                        profile.return_value = None if case == "missing_profile" else {
+                            "socket": object() if case == "wrong_socket" else ws}
+                        pending = case == "before_login" or (
+                            action in server.AUTH and case in ("foreign", "missing", "expired"))
+                        guard = server.Session(b"fixture", expired if case == "expired" else valid,
+                                               account=b"" if pending else b"account",
+                                               deadline=0 if case == "deadline" else 2**40)
+                        await server.client_recieve_handler(ws, None, 1, guard)
+                        dispatch.assert_not_awaited()
+                        renew.assert_not_called()
+                        if case == "revoked":
+                            ws.send.assert_not_awaited()
+                        else:
+                            ws.send.assert_awaited_once()
+                            denial = {"ok": False, "error": "unauthorized"} if action == "social" else "unauthorized"
+                            self.assertEqual(json.loads(ws.send.await_args.args[0])["data"], [denial, "check"])
+
+
 class EventLogTests(unittest.TestCase):
+    def test_release_enforcement(self) -> None:
+        """Optional releases preserve access until the first mandatory verified release."""
+        from client.contracts import build_proof
+        controls = server.operator_controls
+        with tempfile.TemporaryDirectory() as folder, patch.object(controls, "POLICY", Path(folder) / "policy.json"), \
+                patch.object(controls, "published", "0.0.0"), patch.object(controls, "active_minimum", "0.2.4"), \
+                patch.object(controls, "approved_builds", {}), patch.object(controls, "FLOOR", "0.2.4"):
+            command = dict(action="activate_minimum", minimum="0.2.4", release="0.3.0", file_mark="a"*64)
+            self.assertFalse(controls.client_policy(command)["enforced"])
+            required = dict(command, minimum="0.3.1", release="0.3.1")
+            self.assertFalse(controls.client_policy(dict(required, file_mark=""))["ok"])
+            self.assertTrue(controls.client_policy(required)["enforced"])
+            self.assertTrue(controls.client_policy(required)["ok"])
+            self.assertFalse(controls.client_policy(dict(required, file_mark="b"*64))["ok"])
+            optional = dict(required, release="0.3.2", file_mark="b"*64)
+            self.assertFalse(controls.client_policy(dict(optional, minimum="0.2.4"))["ok"])
+            self.assertTrue(controls.client_policy(optional)["enforced"])
+            controls.approved_builds = {}
+            controls.load_policy()
+            self.assertEqual(set(controls.approved_builds), {"0.3.1", "0.3.2"})
+            proof = build_proof(bytes.fromhex(required["file_mark"]), "fixture", "veus", "0.3.1", "Ada")
+            data = dict(client_version="0.3.1", username="Ada", build_proof=proof)
+            self.assertTrue(controls.approved_client(data, "fixture", "veus"))
+            self.assertFalse(controls.approved_client(data, "other", "veus"))
+            self.assertFalse(controls.approved_client(data, "fixture", "set_user"))
+            for invalid in (dict(username="Bob"), dict(client_version="0.3.2"),
+                            dict(client_version="9.9.9"), dict(build_proof=None)):
+                self.assertFalse(controls.approved_client(dict(data, **invalid), "fixture", "veus"))
+            self.assertTrue(controls.client_policy(dict(optional, release="0.3.3", minimum="0.3.3"))["ok"])
+            self.assertEqual(set(controls.approved_builds), {"0.3.3"})
+
     def test_login_minimum(self) -> None:
         """The activated login floor survives restart and rejects a stale activation."""
         controls = server.operator_controls
         with tempfile.TemporaryDirectory() as folder, patch.object(controls, "POLICY", Path(folder) / "policy.json"), \
                 patch.object(controls, "published", "0.0.0"), patch.object(controls, "active_minimum", "0.2.4"), \
                 patch.object(controls, "FLOOR", "0.2.4"):
-            command = dict(action="activate_minimum", minimum="0.3.0", release="0.3.1")
+            command = dict(action="activate_minimum", minimum="0.3.0", release="0.3.1", file_mark="a"*64)
             self.assertTrue(controls.client_policy(command)["ok"])
             self.assertFalse(server.supported_client({"client_version": "0.2.9"}))
             self.assertTrue(server.supported_client({"client_version": "0.3.0"}))
@@ -194,6 +269,10 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
     def test_registered_contracts(self) -> None:
         """Ensure every configured action exists and both routing maps match the handlers."""
         self.assertEqual(set(server.dp.Packet.model_fields), set(RequestPacket.__annotations__))
+        self.assertEqual(set(server.func_keys), {
+            "veus", "create_user", "set_user", "ping", "social", "join_group_chat", "leave_group_chat",
+            "message_group", "get_id", "get_permission_level", "change_permission_level", "kill_server",
+        })
         declared = server.async_function_keys | server.message_function_keys
         for mapping in (server.async_function_keys, server.message_function_keys):
             for action, name in mapping.items():
@@ -210,8 +289,8 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await server.dispatch_action("get_id", [], None),
                          "WARNING: Missing token, please login again")
         self.assertEqual(await server.dispatch_action("get_id", [], "bad"), "Unverfied token")
-        self.assertEqual(await server.dispatch_action("pull_chat_history", ["global"], None),
-                         "pull_group_chat_history->invalid token")
+        self.assertEqual(await server.dispatch_action("message_group", ["global", "fixture"], None),
+                         "message_group->invalid token")
 
     async def test_orphaned_group_recipient(self) -> None:
         """An offline member cannot prevent delivery or storage for the remaining users."""

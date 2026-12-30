@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QEvent, QObject, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QWidget
 
@@ -299,10 +299,23 @@ class AuthTests(unittest.TestCase):
             return {widget.text() for cls in (QLabel, QPushButton)
                     for widget in w.centralWidget().findChildren(cls)}
 
+        popups = []
+
+        class ShowObserver(QObject):
+            def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+                """Catch even a single show event before the roster is embedded."""
+                if (event.type() == QEvent.Type.Show and isinstance(obj, QWidget)
+                        and obj.isWindow() and obj.objectName() == "memberList"):
+                    popups.append(obj.objectName())
+                return False
+
+        observer = ShowObserver()
+        self.app.installEventFilter(observer)
+        self.addCleanup(self.app.removeEventFilter, observer)
         w.render()
         self.assertNotIn("Servers", texts())
         home = {"Friends", "Group chats", "DIRECT MESSAGES", "Settings", "#   Global chat"}
-        for group in (False, True):
+        for group in (False, True, False):
             if group:
                 self.click("Group chats")
                 self.click("Open")
@@ -312,6 +325,7 @@ class AuthTests(unittest.TestCase):
             self.assertFalse(home & texts())
             self.assertEqual("TEXT CHANNELS" in texts(), not group)
             self.assertEqual("Chat" in texts(), group)
+            self.assertEqual(popups, [])
             self.assertTrue(w.member_panel.isVisible())
             self.assertGreater(w.member_panel.mapToGlobal(w.member_panel.rect().topLeft()).x(),
                                w.timeline.mapToGlobal(w.timeline.rect().topRight()).x())

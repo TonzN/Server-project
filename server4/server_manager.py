@@ -18,10 +18,8 @@ from database_manager import (add_profile, add_user, db_add_user_profile, db_get
                               get_session_socket, get_user, remove_connection_profiles, remove_user, remove_profile, server_pool)
 from group_manager import add_room_invite, disconnect_member
 from loads import config, runtime_settings
-from message_manager import (message_group, message_user, pull_all_chat_history,
-                             pull_group_chat_history, pull_user_chat_history_to_user)
-from request_manager import (join_group_chat, join_room, kill_server, leave_group_chat,
-                             leave_room, ping, show_online_users, update_users_count)
+from message_manager import message_group
+from request_manager import join_group_chat, kill_server, leave_group_chat, ping, update_users_count
 from security_manager import change_persmission_level, get_permission_level, verify_user
 from server_utils import get_id, get_user_profile
 from social_manager import social
@@ -214,6 +212,9 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
             tag = packet.tag
             token = packet.token
             error = guard.check(websocket, function, token, msg)
+            if not error and function in AUTH and not operator_controls.approved_client(msg, guard.token, function):
+                guard.verified = ""
+                error = "build_required"
             if error:
                 if error == "rate_limited":
                     logger.warning("event=connection_throttled ref=%s", websocket.trace)
@@ -381,6 +382,8 @@ async def client_handler(websocket, path=None):
                 return
             if success:
                 break
+            if operator_controls.approved_builds:
+                return  # A new login attempt needs a fresh bootstrap challenge.
             attempts -= 1
         else:
             return

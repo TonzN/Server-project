@@ -52,6 +52,7 @@ class ManagerTests(unittest.TestCase):
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as archive:
             archive.writestr("client/__init__.py", '__version__ = "0.2.4"')
+            archive.writestr("client/transport.py", "build_proof()")
             archive.writestr("server4/config.json", '{"minimum_client_version":"0.2.4"}')
             archive.writestr("server4/migrations/001_init.sql", "fixture")
             archive.writestr("tools/social_grants.sql", "fixture grants")
@@ -267,6 +268,21 @@ class ManagerTests(unittest.TestCase):
                     self.assertIn("v1.2.3", api.publish(self.root, package, self.form, []))
                     self.assertEqual(methods, ["POST", "POST", "POST", "GET", "PATCH"])
 
+    def test_release_preflight(self) -> None:
+        """Stop before publication on old servers and disallowed minimum changes."""
+        package = self.artifact(self.root)
+        policy = dict(minimum="0.3.0", release="0.3.0", floor="0.2.4")
+        with patch.object(api, "candidate", return_value=self.sha), \
+                patch.object(api, "server_policy", return_value=policy), \
+                patch.object(api, "migration_review", return_value=[]) as review:
+            with self.assertRaises(api.Notice):
+                api.preflight(self.root, package)
+            policy.update(file_check=1, enforced=True)
+            with self.assertRaises(api.Notice):
+                api.preflight(self.root, package)
+            review.assert_not_called()
+            self.assertEqual(api.preflight(self.root, self.artifact(self.root, "1.2.3")), [])
+
     def test_activation(self) -> None:
         """Verify anonymous downloads before activating and allow SSH retry without a second post."""
         from tools.panel_managers import perform
@@ -275,11 +291,13 @@ class ManagerTests(unittest.TestCase):
         with patch.object(api, "publish", return_value="published") as publish, \
                 patch.object(api, "read_metadata", return_value=(self.root / updates.MANIFEST).read_bytes()), \
                 patch.object(api, "urlopen", side_effect=[io.BytesIO(b"bad"), io.BytesIO(b"test only")]), \
-                patch.object(api, "server_policy", return_value=dict(minimum="0.2.4", release="1.2.3")) as policy:
+                patch.object(api, "server_policy", return_value=dict(minimum="0.2.4", release="1.2.3", file_check=1)) as policy:
             self.assertTrue(perform(task)["retry"])
             policy.assert_not_called()
             self.assertEqual(perform(dict(task, kind="activate", url="published")), {"url": "published"})
-            policy.assert_called_once_with(minimum="0.2.4", release="1.2.3")
+            from client.contracts import file_mark
+            policy.assert_called_once_with(minimum="0.2.4", release="1.2.3",
+                                           file_mark=file_mark(self.root / "SuperApp-1.2.3.exe").hex())
             publish.assert_called_once()
 
     def test_changed_inputs(self) -> None:

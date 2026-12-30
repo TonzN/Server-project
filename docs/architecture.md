@@ -134,7 +134,7 @@ History queries fetch up to 51 rows in descending ID order. The extra row indica
 | Friend DM | `social.send` with `user` writes to `posts` even if the peer is offline | An accepted friendship is required to send and read |
 | Group or server channel | `social.send` with `channel` writes to `posts` and notifies members | Current membership in the parent space |
 | Global chat | `message_group` pushes to active members before writing to `messages`. The desktop reads pages through `social.global_history` | An active global subscription |
-| Legacy DM | `message_user` requires the peer online and active in the same room. Failed delivery skips storage | The earlier room protocol, separate from the friend inbox |
+| Legacy DM | Old rows remain in storage | [Retired WebSocket actions](../server4/docs/websocket-access.md#retired-websocket-actions) are unavailable |
 
 Global history checks for a username collision with `global` because the older receiver column stores names for several kinds of destinations. New social messages use separate channel and peer references. No migration has merged the legacy inbox into friend DMs.
 

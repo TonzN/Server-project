@@ -18,14 +18,7 @@
         "get_permission_level": "get_permission_level",
         "create_user": "create_user",
         "change_permission_level": "change_persmission_level",
-        "show_online_users": "show_online_users",
-        "message_user": "message_user",
         "message_group": "message_group",
-        "pull_chat_history": "pull_group_chat_history",
-        "pull_user_chat_history_to_user": "pull_user_chat_history_to_user",
-        "pull_all_chat_history": "pull_all_chat_history",
-        "join_room": "join_room",
-        "leave_room": "leave_room",
         "join_group_chat": "join_group_chat",
         "leave_group_chat": "leave_group_chat"
     },
@@ -37,15 +30,10 @@
         "create_user": "create_user",
         "get_permission_level": "get_permission_level",
         "change_permission_level": "change_persmission_level",
-        "message_user": "message_user",
         "message_group": "message_group"
     },
     "message_function_keys": {
-        "message_user": "message_user",
-        "message_group": "message_group",
-        "pull_chat_history": "pull_group_chat_history",
-        "pull_user_chat_history_to_user": "pull_user_chat_history_to_user",
-        "pull_all_chat_history": "pull_all_chat_history"
+        "message_group": "message_group"
     },
     "access_level": {
         "change_to_admin": [
