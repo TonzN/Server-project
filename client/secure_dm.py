@@ -115,27 +115,45 @@ class Vault:
             self.write(db, "bound:" + wire, -1)
 
     def decrypt(self, peer: str, row: dict) -> str:
-        """Read cached pages without advancing twice. Refuse sender or conversation swaps."""
+        """Read one message in its own transaction."""
+        with self.connection() as db:
+            return self.open_row(db, peer, row)
+
+    def decrypt_page(self, peer: str, rows: list) -> list:
+        """Read a page in one transaction. A refused message gives None and changes nothing."""
+        bodies = []
+        with self.connection() as db:
+            for row in rows:
+                db.execute("SAVEPOINT message")
+                try:
+                    bodies.append(self.open_row(db, peer, row))
+                except Exception:
+                    db.execute("ROLLBACK TO message")
+                    bodies.append(None)
+                db.execute("RELEASE message")
+        return bodies
+
+    def open_row(self, db: sqlite3.Connection, peer: str, row: dict) -> str:
+        """Read cached rows without advancing twice. Refuse sender or conversation swaps."""
         wire = row["sealed"]
         name = "session:" + peer
         author = row["author"]
         other = peer if author == self.user else self.user
-        with self.connection() as db:
-            item = self.read(db, "post:" + wire)
-            if item is None:
-                if author != peer:
-                    raise ClientError("device_changed")
-                state, text = self.native.transform(self.private, self.read(db, "peer:" + peer),
-                                                   self.read(db, name) or "", self.user, peer, wire, False)
-                item = json.loads(text)
-                self.write(db, name, state)
-                self.write(db, "post:" + wire, item)
-            if (not isinstance(item, list) or len(item) != 4 or author not in (peer, self.user)
-                    or item[:3] != [author, other, row["id"] if row["edited"] else None]
-                    or not isinstance(item[3], str) or not 1 <= len(item[3]) <= 4000):
-                raise ClientError("invalid_ciphertext")
-            self.remember(db, row["id"], wire)
-            return item[3]
+        item = self.read(db, "post:" + wire)
+        if item is None:
+            if author != peer:
+                raise ClientError("device_changed")
+            state, text = self.native.transform(self.private, self.read(db, "peer:" + peer),
+                                               self.read(db, name) or "", self.user, peer, wire, False)
+            item = json.loads(text)
+            self.write(db, name, state)
+            self.write(db, "post:" + wire, item)
+        if (not isinstance(item, list) or len(item) != 4 or author not in (peer, self.user)
+                or item[:3] != [author, other, row["id"] if row["edited"] else None]
+                or not isinstance(item[3], str) or not 1 <= len(item[3]) <= 4000):
+            raise ClientError("invalid_ciphertext")
+        self.remember(db, row["id"], wire)
+        return item[3]
 
 
 def open_vault(endpoint: str, user: str) -> Vault:
@@ -196,15 +214,16 @@ class DirectMessages:
         if op == "safety_number":
             return {"number": vault.number(peer)}
         if op == "history":
-            for row in page["posts"]:
-                if row.get("sealed"):
-                    try:
-                        row["body"] = vault.decrypt(peer, row)
-                    except Exception:
-                        row["body"] = "Unable to decrypt this message."
-                        row["unavailable"] = True
-                    row.pop("sealed")
-                    row["encrypted"] = True
+            sealed = [row for row in page["posts"] if row.get("sealed")]
+            try:
+                bodies = vault.decrypt_page(peer, sealed)
+            except Exception:
+                bodies = [None] * len(sealed)
+            for row, body in zip(sealed, bodies):
+                row.pop("sealed")
+                row.update(body=body or "Unable to decrypt this message.", encrypted=True)
+                if body is None:
+                    row["unavailable"] = True
             return page
         if op not in ("send", "edit"):
             raise ClientError("invalid_data")

@@ -77,6 +77,32 @@ class SecureTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ClientError):
             b.decrypt("Ada", dict(row, edited=True))
 
+    def test_page(self) -> None:
+        """One bad row leaves the others readable, and the page needs a single transaction."""
+        a, b = self.a, self.b
+        rows = [dict(id=i, author="Ada", sealed=a.encrypt("Bob", {"body": f"fixture {i}"}), edited=False)
+                for i in (1, 2, 3)]
+        wire = rows[1]["sealed"]
+        rows[1] = dict(rows[1], sealed=wire[:120] + ("B" if wire[120] == "A" else "A") + wire[121:])
+        with patch.object(b, "connection", wraps=b.connection) as opened:
+            self.assertEqual(b.decrypt_page("Ada", rows), ["fixture 1", None, "fixture 3"])
+            opened.assert_called_once()
+        rows[1] = dict(rows[1], sealed=wire)
+        b = Vault(self.root, "fixture", "Bob")
+        self.assertEqual(b.decrypt_page("Ada", rows), ["fixture 1", "fixture 2", "fixture 3"])
+
+    async def test_unreadable_page(self) -> None:
+        """A locked vault marks sealed rows as unavailable and never shows ciphertext."""
+        request = AsyncMock(side_effect=lambda op, data: {"bundle": json.loads(self.b.public)} if op == "signal_bundle"
+                            else {"posts": [dict(id=1, author="Bob", sealed="opaque", body="", edited=False)]})
+        dm = DirectMessages(request)
+        dm.vault = self.a
+        with patch.object(self.a, "decrypt_page", side_effect=OSError):
+            row, = (await dm.process("history", {"user": "Bob"}))["posts"]
+        self.assertEqual(row["body"], "Unable to decrypt this message.")
+        self.assertTrue(row["unavailable"] and row["encrypted"])
+        self.assertNotIn("sealed", row)
+
     async def test_no_fallback(self) -> None:
         """Only send ciphertext to the relay, including for edits."""
         request = AsyncMock(return_value={"bundle": json.loads(self.b.public), "id": 1})

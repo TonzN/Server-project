@@ -1,8 +1,8 @@
 """Conversations, message editing and the member roster."""
 from functools import partial
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from client.message_actions import DeleteDialog, InlineEdit, message_card, message_menu
 from client.text import ROLES
@@ -97,6 +97,7 @@ class ChatView:
         self.older = button("Load older messages", partial(self.load, True))
         self.older.hide()
         conversation.addWidget(self.older)
+        self.cards = {}
         self.timeline = scroll(QWidget())
         conversation.addWidget(self.timeline, 1)
         bottom, row = panel(horizontal=True)
@@ -203,54 +204,79 @@ class ChatView:
                            values, generation=s.generation, older=older)
 
     def show_posts(self, older: bool) -> None:
-        """Display plain text and retain the scroll anchor when prepending."""
+        """Display plain text, reuse unchanged cards and keep the scroll anchor when prepending."""
         area = self.timeline
         bar = area.verticalScrollBar()
         position = bar.value()
         offset = bar.maximum() - position
-        widget, rows = panel()
-        rows.setSpacing(3 if self.settings.value("compact", False, type=bool) else 12)
         self.older.setVisible(self.state.more)
         visible = [p for p in self.state.posts if not p.get("deleted")]
-        if not visible:
-            rows.addWidget(label("No messages yet. Start the conversation!", "muted"))
         show_time = self.settings.value("time", True, type=bool)
         focused = self.editor and self.editor.hasFocus()
         if self.editor and not any(m["id"] == self.editor.message["id"] for m in visible):
             self.editor = None
+        board = None
+        if not self.cards:
+            board, self.rows = panel()
+            self.rows.setSpacing(3 if self.settings.value("compact", False, type=bool) else 12)
+            self.rows.addStretch()
+        # Build replacements before removing old cards, which may still hold the editor.
+        cards = {}
         for msg in visible:
-            line, entry = message_card(msg, "card", 10, show_time)
-            if self.state.page == "dm" and not msg.get("encrypted"):
-                entry.addWidget(label("Legacy message · not end-to-end encrypted", "muted"))
-            if self.editor and msg["id"] == self.editor.message["id"]:
-                entry.addWidget(self.editor)
-                if self.editor.isReadOnly():
-                    entry.addWidget(label("Saving…", "muted"))
-                    rows.addWidget(line)
-                    continue
-                actions, row = panel(horizontal=True)
-                picker = button("😊", lambda: pick_emoji(self.editor, picker))
-                picker.setAccessibleName("Choose emoji")
-                picker.setToolTip("Choose emoji")
-                row.addWidget(picker)
-                row.addWidget(label("Shift + Enter for a new line", "muted"), 1)
-                row.addWidget(button("Cancel  ·  Esc", self.cancel_edit))
-                row.addWidget(button("Save  ·  Enter", self.save_edit, "primary"))
-                entry.addWidget(actions)
-            else:
-                body = label(msg["body"])
-                body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-                entry.addWidget(body)
-                if msg["author"] == self.state.user:
-                    for part in (line, *line.findChildren(QWidget)):
-                        part.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-                        part.customContextMenuRequested.connect(partial(message_menu, part, msg, self.modify))
-            rows.addWidget(line)
-        rows.addStretch()
-        area.setWidget(widget)
+            editing = bool(self.editor) and msg["id"] == self.editor.message["id"]
+            old = self.cards.get(msg["id"])
+            keep = old and old[0] is msg and not editing and not old[1]
+            cards[msg["id"]] = old if keep else (msg, editing, self.post_card(msg, editing, show_time))
+        if not visible:
+            text = "No messages yet. Start the conversation!"
+            cards[None] = self.cards.get(None) or (None, False, label(text, "muted"))
+        for key, old in self.cards.items():
+            if cards.get(key) is not old:
+                self.rows.removeWidget(old[2])
+                old[2].hide()
+                old[2].deleteLater()
+        for index, (_, _, card) in enumerate(cards.values()):
+            if self.rows.itemAt(index).widget() is not card:
+                self.rows.insertWidget(index, card)
+                if not board:
+                    card.show()
+        self.cards = cards
+        if board:
+            area.setWidget(board)
         self.paint_profiles()
         if self.editor:
             self.editor.show()
             if focused:
                 self.editor.setFocus()
+        # Apply the new height now, so the scroll position below uses the current range.
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
         bar.setValue(bar.maximum() - offset if older else (position if offset else bar.maximum()))
+
+    def post_card(self, msg: dict, editing: bool, show_time: bool) -> QWidget:
+        """Build one message, with the inline editor in place of the text while editing."""
+        line, entry = message_card(msg, "card", 10, show_time)
+        if self.state.page == "dm" and not msg.get("encrypted"):
+            entry.addWidget(label("Legacy message · not end-to-end encrypted", "muted"))
+        if editing:
+            entry.addWidget(self.editor)
+            if self.editor.isReadOnly():
+                entry.addWidget(label("Saving…", "muted"))
+                return line
+            actions, row = panel(horizontal=True)
+            picker = button("😊", lambda: pick_emoji(self.editor, picker))
+            picker.setAccessibleName("Choose emoji")
+            picker.setToolTip("Choose emoji")
+            row.addWidget(picker)
+            row.addWidget(label("Shift + Enter for a new line", "muted"), 1)
+            row.addWidget(button("Cancel  ·  Esc", self.cancel_edit))
+            row.addWidget(button("Save  ·  Enter", self.save_edit, "primary"))
+            entry.addWidget(actions)
+            return line
+        body = label(msg["body"])
+        body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        entry.addWidget(body)
+        if msg["author"] == self.state.user:
+            for part in (line, *line.findChildren(QWidget)):
+                part.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                part.customContextMenuRequested.connect(partial(message_menu, part, msg, self.modify))
+        return line

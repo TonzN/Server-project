@@ -67,6 +67,78 @@ class SocketAuthorizationTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(json.loads(ws.send.await_args.args[0])["data"], [denial, "check"])
 
 
+    async def test_session_traffic(self) -> None:
+        """An exhausted account allowance never blocks heartbeats or renewal, which have their own."""
+        ws = object()
+        with patch.object(server.utils, "runtime_settings",
+                          return_value={"SERVER4_JWT_SECRET": secrets.token_urlsafe(48)}), \
+                patch.object(server, "get_user_profile", return_value={"socket": ws}), \
+                patch.object(server, "traffic", server.Traffic()), \
+                patch("traffic.time.monotonic", return_value=100):
+            token = server.utils.generate_token()
+            guard = server.Session(b"fixture", token, account=b"account", deadline=2**40)
+            replies = [guard.check(ws, "social", token, {}) for _ in range(31)]
+            self.assertEqual(replies, [""] * 30 + ["rate_limited"])
+            replies = [guard.check(ws, action, token, []) for action in ("ping", "renew_token") * 5]
+            self.assertEqual(replies, [""] * 10)
+            self.assertEqual(guard.check(ws, "ping", token, []), "rate_limited")
+
+    async def test_consecutive_requests(self) -> None:
+        """Handle queued requests in order without a fixed pause between them."""
+        pauses = []
+        actions = iter(["ping"] * 5 + ["Client closed"])
+        profile = dict(name="ada", socket=None, heartbeat=2**40)
+        socket = Mock(close_code=None, close=AsyncMock())
+        profile["socket"] = socket
+        real = asyncio.sleep
+
+        async def sleep(seconds: float) -> None:
+            """Record the requested pause."""
+            pauses.append(seconds)
+            await real(0)
+
+        with patch.object(server.utils, "generate_token", return_value="token"), \
+                patch.object(server.utils, "validate_token", return_value={"session_key": "key"}), \
+                patch.object(server, "traffic", Mock(active={}, enter=Mock(return_value=True))), \
+                patch.object(server, "send_to_user", return_value=True), \
+                patch.object(server, "login", return_value=True), \
+                patch.object(server, "get_user_profile", return_value=profile), \
+                patch.object(server, "client_recieve_handler", side_effect=lambda *args: next(actions)), \
+                patch.object(server.asyncio, "sleep", sleep), patch.dict(db._online_users, clear=True):
+            guard = server.Session
+            with patch.object(server, "Session", side_effect=lambda ip, token: guard(ip, token, deadline=2**40)):
+                await server.client_handler(socket)
+        self.assertEqual(pauses, [0] * 5)
+
+    async def test_hash_thread(self) -> None:
+        """Password checks leave the event loop free for other clients."""
+        import threading
+        release = threading.Event()
+        work = asyncio.create_task(server.utils.in_hash_thread(lambda: release.wait(5)))
+        await asyncio.sleep(0.01)
+        self.assertFalse(work.done())
+        release.set()
+        self.assertTrue(await work)
+
+    async def test_token_cache(self) -> None:
+        """Verify a signature once, and still enforce expiry, the current secret and tampering."""
+        utils = server.utils
+        with patch.object(utils, "runtime_settings", return_value={"SERVER4_JWT_SECRET": "a" * 48}) as settings:
+            token = utils.generate_token(60)
+            with patch.object(utils.jwt, "decode", wraps=utils.jwt.decode) as decode:
+                payload = utils.validate_token(token)
+                payload["session_key"] = "changed"
+                self.assertNotEqual(utils.validate_token(token)["session_key"], "changed")
+                decode.assert_called_once()
+            with patch.object(utils.time, "time", return_value=payload["exp"]):
+                self.assertIsNone(utils.validate_token(token))
+            for bad in (token[:-2], None, utils.jwt.encode({"session_key": "x"}, "a" * 48, algorithm="HS256"),
+                        utils.jwt.encode({"exp": 2**40}, "a" * 48, algorithm="HS256")):
+                self.assertIsNone(utils.validate_token(bad))
+            settings.return_value = {"SERVER4_JWT_SECRET": "b" * 48}
+            self.assertIsNone(utils.validate_token(token))
+
+
 class EventLogTests(unittest.TestCase):
     def test_release_enforcement(self) -> None:
         """Optional releases preserve access until the first mandatory verified release."""
@@ -149,6 +221,26 @@ class EventLogTests(unittest.TestCase):
         state.update({"links": [], "invites": [], "spaces": []})
         self.assertFalse(state.history(1, page, False))
         self.assertEqual(state.posts, [])
+
+    def test_known_messages(self) -> None:
+        """Fetch history only when a newer message is known, and keep unchanged messages in place."""
+        from client.state import State
+        state = State("ada")
+        self.assertFalse(state.behind())
+        state.select("global")
+        self.assertTrue(state.behind())
+        state.history(1, {"posts": [{"id": 1}, {"id": 2}], "more": False}, False)
+        self.assertFalse(state.behind())
+        first = state.posts[0]
+        state.unread = {"global": [1, 3]}
+        self.assertTrue(state.behind())
+        state.history(1, {"posts": [{"id": 1}, {"id": 2, "edited": True}, {"id": 3}], "more": False}, False)
+        self.assertFalse(state.behind())
+        self.assertIs(state.posts[0], first)
+        self.assertTrue(state.posts[1]["edited"])
+        self.assertFalse(state.read("global", 2))
+        self.assertTrue(state.read("global", 3))
+        self.assertEqual(state.unread, {})
 
     def test_event_file(self) -> None:
         """Rotate the log and exclude unrelated library messages."""

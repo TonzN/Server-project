@@ -302,9 +302,79 @@ class AuthTests(unittest.TestCase):
                 w.mark_visible()
             w.worker.submit.assert_called_once_with("mark_read", {"global": True, "id": 7},
                                                     stream="global", mid=7)
+            w.refresh.stop()
             w.reply(dict(op="mark_read", data={}, stream="global", mid=7))
             w.mark_visible()
-            self.assertEqual(w.worker.submit.call_count, 2)
+            w.worker.submit.assert_called_once()
+            self.assertTrue(w.refresh.isActive())  # Message 8 arrived meanwhile.
+            w.refresh.stop()
+            w.reply(dict(op="mark_read", data={}, stream="global", mid=8))
+            self.assertFalse(w.refresh.isActive())
+            self.assertEqual(w.state.unread, {})
+
+    def test_busy_chat(self) -> None:
+        """A burst of messages costs one sync and one history page, not several of each."""
+        w = self.window
+        w.worker = self.worker.return_value
+        w.state = State("ada")
+        w.navigate("global")
+        data = dict(links=[], invites=[], spaces=[], unread={})
+        post = dict(id=1, body="fixture", sent=None, author="bob")
+        page = dict(op="global_history", older=False, generation=w.state.generation)
+        w.receive("reply", dict(page, data=dict(posts=[post], more=False)))
+        w.worker.submit.reset_mock()
+        w.reply(dict(op="sync", data=data))
+        w.worker.submit.assert_not_called()
+        w.sync()
+        for _ in range(5):
+            w.receive("chat", {})
+        self.assertGreater(w.refresh.remainingTime(), 500)
+        w.worker.submit.assert_called_once_with("sync")
+        w.worker.submit.reset_mock()
+        w.reply(dict(op="sync", data=dict(data, unread={"global": [5, 6]})))
+        w.worker.submit.assert_called_once_with("global_history", {}, generation=w.state.generation, older=False)
+        w.receive("denied", dict(page, code="rate_limited"))
+        self.assertTrue(w.state.behind())
+
+    def test_card_reuse(self) -> None:
+        """Only new and changed messages are drawn again, in order, with the scroll anchor kept."""
+        w = self.window
+        w.worker = self.worker.return_value
+        w.state = State("ada")
+        w.navigate("global")
+
+        def show(first: int, last: int, older: bool = False, **changed: str) -> dict:
+            """Deliver a page of equal but separate message objects."""
+            posts = [dict(id=i, author="ada", sent=None, body=changed.get(f"m{i}", f"text {i}"))
+                     for i in range(first, last + 1)]
+            w.reply(dict(op="global_history", older=older, generation=w.state.generation,
+                         data=dict(posts=posts, more=True)))
+            self.app.processEvents()
+            return {key: card[2] for key, card in w.cards.items()}
+
+        def drawn() -> list:
+            """Read message text from top to bottom."""
+            return [w.rows.itemAt(i).widget().findChildren(QLabel)[-1].text() for i in range(w.rows.count() - 1)]
+
+        bar = w.timeline.verticalScrollBar()
+        before = show(21, 60)
+        self.assertEqual(bar.value(), bar.maximum())
+        self.assertGreater(bar.maximum(), 0)
+        after = show(21, 61, m30="edited")
+        self.assertEqual({k for k in before if before[k] is not after[k]}, {30})
+        self.assertEqual(drawn(), ["edited" if i == 30 else f"text {i}" for i in range(21, 62)])
+        self.assertEqual(bar.value(), bar.maximum())
+        bar.setValue(0)
+        top = after[21].mapTo(w.timeline, after[21].rect().topLeft()).y()
+        w.reply(dict(op="global_history", older=True, generation=w.state.generation, data=dict(
+            posts=[dict(id=i, author="ada", sent=None, body=f"text {i}") for i in range(1, 21)], more=False)))
+        self.app.processEvents()
+        self.assertEqual(len(drawn()), 61)
+        self.assertAlmostEqual(after[21].mapTo(w.timeline, after[21].rect().topLeft()).y(), top, delta=60)
+        w.modify("edit", w.state.posts[-1])
+        self.assertTrue(w.timeline.isAncestorOf(w.editor))
+        w.cancel_edit()
+        self.assertEqual(len(drawn()), 61)
 
     def test_sidebar(self) -> None:
         """The rail stays visible, home controls return only outside the space."""

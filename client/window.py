@@ -1,6 +1,7 @@
 """Application window, session lifecycle and network events."""
 from pathlib import Path
 import sys
+import time
 
 from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtGui import QIcon
@@ -40,7 +41,8 @@ class Window(LoginView, NavigationView, ChatView, VoiceView, ListViews, QMainWin
         self.setStyleSheet(STYLE)
         self.poll = QTimer(self, interval=20000)
         self.poll.timeout.connect(self.sync)
-        self.refresh = QTimer(self, singleShot=True, interval=180)
+        self.synced = 0.0
+        self.refresh = QTimer(self, singleShot=True)
         self.refresh.timeout.connect(self.sync)
         self.login_view()
 
@@ -110,7 +112,13 @@ class Window(LoginView, NavigationView, ChatView, VoiceView, ListViews, QMainWin
     def sync(self) -> None:
         """Refresh membership and presence."""
         if self.worker and self.state:
+            self.synced = time.monotonic()
             self.worker.submit("sync")
+
+    def refresh_soon(self) -> None:
+        """Gather bursts of events into at most one refresh a second."""
+        if not self.refresh.isActive():
+            self.refresh.start(max(180, int(1000 * (self.synced + 1 - time.monotonic()))))
 
     def receive(self, event: str, info: dict) -> None:
         """Apply network events on the Qt thread."""
@@ -137,8 +145,7 @@ class Window(LoginView, NavigationView, ChatView, VoiceView, ListViews, QMainWin
         elif event in ("social_event", "chat"):
             if info.get("event") == "changed":
                 self.reload_change(info)
-            if not self.refresh.isActive():
-                self.refresh.start()
+            self.refresh_soon()
         elif event == "denied":
             if info["op"] == "voice_join":
                 self.joining = None
@@ -157,6 +164,8 @@ class Window(LoginView, NavigationView, ChatView, VoiceView, ListViews, QMainWin
             if info["op"] == "mark_read":
                 self.pending_read = None
             self.notice(ERRORS.get(info["code"], "Could not complete that action."))
+            if info["op"] in ("history", "global_history") and info.get("generation") == self.state.generation:
+                self.state.stale = True
             if info["op"] in ("send", "global_send"):
                 if info["generation"] == self.state.generation:
                     self.send_button.setEnabled(True)
@@ -223,12 +232,15 @@ class Window(LoginView, NavigationView, ChatView, VoiceView, ListViews, QMainWin
             else:
                 self.refresh_icons()
                 self.paint_profiles()
-                if self.state.page in ("channel", "global", "dm"):
+                if self.state.behind():
                     self.load()
         elif op == "mark_read":
             self.last_read[info["stream"]] = info["mid"]
             self.pending_read = None
-            self.sync()
+            if self.state.read(info["stream"], info["mid"]):
+                self.update_badges()
+            else:
+                self.refresh_soon()
         elif op in ("edit", "delete"):
             if info["generation"] == self.state.generation:
                 if op == "edit" and self.editor and info.get("editing") == self.editor.message["id"]:
@@ -240,7 +252,8 @@ class Window(LoginView, NavigationView, ChatView, VoiceView, ListViews, QMainWin
             if "changed" in info:
                 if info["generation"] == self.state.generation:
                     replacements = {p["id"]: p for p in data["posts"]}
-                    self.state.posts = [replacements.get(p["id"], p) for p in self.state.posts
+                    self.state.posts = [p if replacements.get(p["id"], p) == p else replacements[p["id"]]
+                                        for p in self.state.posts
                                         if p["id"] != info["changed"] or p["id"] in replacements]
                     self.show_posts(False)
             elif self.state.history(info["generation"], data, info["older"]):
@@ -250,6 +263,7 @@ class Window(LoginView, NavigationView, ChatView, VoiceView, ListViews, QMainWin
                 self.send_button.setEnabled(True)
                 if self.composer.text() == info["draft"]:
                     self.composer.clear()
+                self.state.stale = True
                 self.load()
         else:
             self.sync()

@@ -123,7 +123,7 @@ sequenceDiagram
 
 [The social handler](../server4/social_manager.py) checks membership on every send and history request. A private channel post is stored before notification. After commit, the service sends online recipients a content-free refresh hint. Only sockets that have used the social API receive these hints. [Pushes](../server4/traffic.py) never wait for a slow client. One with more than 8 MiB of unread data is disconnected. The sender receives the post ID and reloads the conversation.
 
-The desktop combines closely spaced hints over 180 ms. It refreshes its snapshot and reloads the visible conversation. A periodic sync every 20 seconds also refreshes presence and recovers missed hints. Offline members load the committed rows when they return.
+The desktop combines closely spaced hints over 180 ms and refreshes its snapshot at most once a second during a burst. It reloads the visible conversation only when the snapshot reports a newer message, after sending, or after a failed load. Unchanged message cards stay on screen. A periodic sync every 20 seconds also refreshes presence and recovers missed hints. Offline members load the committed rows when they return.
 
 History queries fetch up to 51 rows in descending ID order. The extra row indicates whether another page exists. The response contains up to 50 posts in ascending order. **Load older messages** sends the oldest displayed ID as an exclusive `before` cursor. The client merges by ID.
 

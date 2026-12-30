@@ -1,6 +1,12 @@
+import asyncio
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import datetime
+from functools import lru_cache
 import random
+import time
+from typing import Any
 import uuid
 
 from argon2 import PasswordHasher
@@ -12,9 +18,13 @@ from loads import runtime_settings
 logger = logging.getLogger(__name__)
 
 ph = PasswordHasher()
+# Argon2 releases the GIL. Two threads bound its CPU and memory use, and further logins queue.
+_hash_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="argon2")
 
 
-
+async def in_hash_thread(work: Callable, *args: str) -> Any:
+    """Run one password operation without blocking the other clients."""
+    return await asyncio.get_running_loop().run_in_executor(_hash_threads, work, *args)
 
 def hash_password(password):
     """Hashes a password using Argon2."""
@@ -47,15 +57,24 @@ def get_random_room_id():
     id = str(random.randint(0, 99999)).zfill(5)  # Generates a random 5-digit number
     return id
 
+@lru_cache(maxsize=1024)
+def _signed_payload(token: str, secret: str) -> dict:
+    """Verify each token's signature once. Failures raise and are never cached."""
+    return jwt.decode(token, secret, algorithms=["HS256"],
+                      options={"require": ["exp", "session_key"], "verify_exp": False})
+
+
 def validate_token(token: str) -> dict | None:
     """Validate signature and lifetime. The socket separately owns the current JWT."""
     try:
-        return jwt.decode(token, runtime_settings()["SERVER4_JWT_SECRET"], algorithms=["HS256"],
-                          options={"require": ["exp", "session_key"]})
+        payload = _signed_payload(token, runtime_settings()["SERVER4_JWT_SECRET"])
+        if int(payload["exp"]) <= time.time():
+            raise jwt.ExpiredSignatureError
+        return dict(payload)
     except jwt.ExpiredSignatureError:
         logger.debug("event=validate_token_rejected")
         return None
-    except jwt.InvalidTokenError:
+    except (jwt.InvalidTokenError, TypeError, ValueError):
         logger.debug("event=validate_token_rejected")
         return None
 

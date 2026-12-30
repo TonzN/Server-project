@@ -1,0 +1,15 @@
+{
+  "name": "SuperApp",
+  "short_name": "SuperApp",
+  "description": "Chat with friends, groups and communities.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#191c27",
+  "theme_color": "#10121b",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

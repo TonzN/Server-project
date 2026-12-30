@@ -14,6 +14,7 @@ class State:
     more: bool = False
     generation: int = 0
     unread: dict = field(default_factory=dict)
+    stale: bool = True
 
     def stream(self) -> str:
         """Use the server's display key for the current conversation."""
@@ -34,6 +35,7 @@ class State:
         """Invalidate late responses and clear the previous conversation."""
         self.generation += 1
         self.page, self.target, self.posts, self.more = page, target, [], False
+        self.stale = True
 
     def update(self, data: dict) -> None:
         """Drop a revoked conversation immediately, even while history is loading."""
@@ -52,6 +54,18 @@ class State:
         return next((s for s in self.spaces if any(
             c["id"] == self.target.get("channel") for c in s["channels"])), None)
 
+    def behind(self) -> bool:
+        """Report whether the newest page is missing or older than the last known message."""
+        newest = self.posts[-1]["id"] if self.posts else 0
+        return bool(self.stream()) and (self.stale or self.unread.get(self.stream(), [0, 0])[1] > newest)
+
+    def read(self, stream: str, mid: int) -> bool:
+        """Clear a fully read conversation locally. Return False if newer messages remain."""
+        if self.unread.get(stream, [0, 0])[1] > mid:
+            return False
+        self.unread.pop(stream, None)
+        return True
+
     def history(self, generation: int, data: dict, older: bool) -> bool:
         """Merge pages by ID and ignore replies to a previous conversation."""
         if generation != self.generation:
@@ -61,6 +75,10 @@ class State:
             if not older:
                 self.posts.clear()
             self.more = data["more"]
-        merged = {m["id"]: m for m in self.posts + rows}
+        if not older:
+            self.stale = False
+        merged = {m["id"]: m for m in self.posts}
+        # Unchanged messages keep their object, so their cards can stay on screen.
+        merged.update((m["id"], m) for m in rows if merged.get(m["id"]) != m)
         self.posts = [merged[key] for key in sorted(merged)]
         return True

@@ -21,7 +21,7 @@ async def verify_user(user_data, token):
         if userfile:
             profile = utils.get_user_profile(token)
             if not profile:
-                if utils.verify_password(userfile["password"], password):
+                if await utils.in_hash_thread(utils.verify_password, userfile["password"], password):
                     return 1
                 else:
                     return 0

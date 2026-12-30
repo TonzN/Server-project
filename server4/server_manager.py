@@ -34,6 +34,7 @@ traffic = Traffic()
 ACCESS_SECONDS = 3600
 SESSION_SECONDS = 86400
 AUTH = ("veus", "create_user", "set_user")
+KEEPALIVE = ("ping", "renew_token")
 
 
 @dataclass
@@ -54,7 +55,9 @@ class Session:
             if (action in AUTH or time.time() >= self.deadline or not profile
                     or profile["socket"] is not ws):
                 return "unauthorized"
-            if not traffic.allow("account", self.account, 30, 5):
+            # A busy chat must never use up the allowance that keeps the session alive.
+            limit = ("session", self.account, 10, 1) if action in KEEPALIVE else ("account", self.account, 30, 5)
+            if not traffic.allow(*limit):
                 return "rate_limited"
             return ""
         name = data.get("username") if isinstance(data, dict) else None
@@ -322,7 +325,7 @@ async def create_user(user_data, token): #userdata must be sent from the client 
     """Creates a new user in the database if the user does not already exist."""
     username = user_data["username"]
     password = user_data["password"]
-    hashed_password = utils.hash_password(password)
+    hashed_password = await utils.in_hash_thread(utils.hash_password, password)
     if utils.validate_token(token):
         user = await db_get_user_profile(username)
         if not user: #checks if user is registered, if not registered create user
@@ -385,15 +388,11 @@ async def client_handler(websocket, path=None):
         username = profile["name"]
         websocket.signed_in = time.monotonic()
         add_user(username, websocket)
-        sleep_interval = 0.1
         while time.time() < guard.deadline and utils.validate_token(guard.token):
-            start_time = time.time()
             action = await client_recieve_handler(websocket, loop, recieve_timeout, guard)
             if action == "Client closed" or time.time() - profile["heartbeat"] >= timeout:
                 break
-            elapsed_time = time.time() - start_time
-            sleep_interval = max(0.01, min(0.1, sleep_interval * (1.1 if elapsed_time < sleep_interval else 0.9)))
-            await asyncio.sleep(sleep_interval)
+            await asyncio.sleep(0)  # Let other clients run. The traffic limits bound the request rate.
     finally:
         logger.info("event=connection_closed ref=%s", websocket.trace)
         traffic.leave(ip)
