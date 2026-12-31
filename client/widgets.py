@@ -10,6 +10,10 @@ from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget
                              QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea,
                              QVBoxLayout, QWidget)
 
+# Stored key, name in Settings and frame style. Same keys as THEMES in ios/app.js.
+MESSAGE_THEMES = {"clean": ("Clean", "messageClean"), "filled": ("Filled", "messageFilled"),
+                  "outlined": ("Outlined", "messageOutlined")}
+
 STYLE = """
 QWidget { color:#e8ebf4; font-family:"Segoe UI"; font-size:14px; }
 QWidget#canvas, QDialog, QMessageBox, QInputDialog { background:#191c27; }
@@ -27,6 +31,11 @@ QPushButton#callTitle { color:#62e0b0; background:transparent; padding:0; text-a
 QPushButton#callTitle:hover { text-decoration:underline; }
 QLabel#callChannel { color:#b5bdd5; font-size:12px; }
 QFrame#card { background:#232736; border-radius:12px; }
+QFrame#messageClean { background:transparent; border-radius:10px; }
+QFrame#messageFilled { background:#232736; border-radius:12px; }
+QFrame#messageOutlined { background:transparent; border:1px solid #343a4e; border-radius:12px; }
+QFrame#messageClean:hover, QFrame#messageOutlined:hover { background:#222636; }
+QFrame#messageFilled:hover { background:#2b3044; }
 QLabel { background:transparent; }
 QLabel#title { font-size:23px; font-weight:700; }
 QLabel#brand { font-size:18px; font-weight:700; }

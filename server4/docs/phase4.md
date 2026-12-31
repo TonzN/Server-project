@@ -1,5 +1,7 @@
 # Social action reference
 
+[System architecture](../../docs/architecture.md) · [Packet format](data-contracts.md) · [Implementation](../social_manager.py)
+
 ## Message changes
 
 Use `social` with `op` set to `edit` or `delete`, the message `id` and exactly one destination (`channel`, `user` or `"global":true`). DM edits require `sealed`. Other edits use `body` (1–4,000 characters). The service checks current membership or friendship, authenticated authorship and the target row. Global operations require subscription and a unique sender name. Deleted messages cannot be restored or edited.
@@ -8,8 +10,7 @@ History excludes deleted rows before applying the page limit. A targeted refresh
 
 The response includes `id` and `public`. The `changed` refresh hint carries those two fields. Clients re-fetch affected loaded pages under normal authorization. The event log contains only an operation code.
 
-
-[System architecture](../../docs/architecture.md) · [Packet format](data-contracts.md) · [Implementation](../social_manager.py)
+## Operations
 
 After [login](authentication.md), send `action="social"` with a unique request tag and a JSON object in `data`. The actor comes from the session bound to the receiving socket. `user` identifies the other account by exact username. `space` and `channel` are positive integer IDs from the latest snapshot.
 
@@ -33,10 +34,17 @@ After [login](authentication.md), send `action="social"` with a unique request t
 | `send` | `channel` with `body`, or `user` with `sealed` | Store a channel post or [encrypted DM](../../docs/signal-dms.md) |
 | `history` | Either `channel` or `user`, optional `before` | Read up to 50 posts with IDs below the cursor |
 | `global_history` | Optional `before` | Read global chat after joining the global room |
+| `global_send` | `body` | Post to global chat after joining the global room |
+| `edit`, `delete` | `id`, one destination, `body` or `sealed` for edits | Change your own message. See [message changes](#message-changes) |
+| `mark_read` | `id` and one destination | Advance your own [read position](session-and-unread.md#reading-and-notifications) |
+| `voice_create` | `space`, `name` | Owner or admin adds a voice channel to a server |
+| `voice_join`, `voice_leave` | `channel` to join, nothing to leave | Reserve a seat and get a [LiveKit](../../ops/livekit/README.md) ticket, or release it |
+
+Phones may use every operation here except voice, Signal and anything addressed to `user` under `history`, `send`, `mark_read`, `edit` and `delete`.
 
 ## Space settings and presence
 
-After [migration 005](../migrations/005_space_icons.sql), each joined space in `sync` includes a nullable `icon_version` and each member has an `online` boolean from the active connection registry. Pending invitations do not expose presence or icons. Names accept 1–64 characters. Renaming preserves IDs, history and read positions.
+Each joined space in `sync` includes a nullable `icon_version` and each member has an `online` boolean from the active connection registry. Pending invitations do not expose presence or icons. Names accept 1–64 characters. Renaming preserves IDs, history and read positions.
 
 An icon is 48 × 48 RGBA pixels in row order, 9,216 bytes encoded as 12,288 standard Base64 characters. No original image file is sent. The client caches icons in memory by space ID and revision and drops obsolete entries on sync. An absent icon uses the server initials. Emoji are ordinary Unicode text in existing message payloads.
 

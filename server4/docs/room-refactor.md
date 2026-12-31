@@ -1,4 +1,4 @@
-# Room ownership and compatible fixes
+# Room ownership and disconnects
 
 Legacy DM and global room state belongs to `group_manager.py`.
 [Persistent social memberships](phase4.md) are separate from these registries.
@@ -16,7 +16,7 @@ Only global group join and leave are exposed as room commands. Legacy two-user r
 
 The connection handler uses finally to clean up by socket identity, even
 after token expiration. Cleanup removes group memberships, active DM status
-and invites before writing legacy files. Empty DM rooms are removed when
+and invites. Empty DM rooms are removed when
 a participant disconnects. Active peers keep their room. Group delivery uses
 a snapshot so membership changes during awaits cannot invalidate iteration.
 
@@ -31,15 +31,3 @@ the process and are never loaded from users.json.
 [Integration tests](../../tests/test_integration.py) include a transport abort
 with cleanup intentionally skipped, a delayed disconnect, a concurrent login,
 a group-to-DM switch and shutdown of a listener with a connected client.
-
-## Fixed locally
-- `create_user` persists `security_mode` and checks the awaited insert result.
-- `change_persmission_level`: actually persist allowed role updates to
-  PostgreSQL rather than mutating a temporary row dictionary.
-- `set_client`: use the retrieved DB profile, not mere truthiness of
-  legacy `users.json`, to guard session creation.
-- Avoid printing raw tokens in normal diagnostics.
-- Server 4 loads credentials at startup. See [operations](drift.md).
-- The shutdown action checks the current account role in PostgreSQL and
-  requires the socket that owns the session. It closes the listener so
-  remaining sessions can finish cleanup.

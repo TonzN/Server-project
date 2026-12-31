@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { Session, VERSION, result, unpack } from "../protocol.js";
 import { State } from "../state.js";
+import { onSwipe } from "../dom.js";
 import { Call } from "../voice.js";
 
 const bytes = (data, tag) => new TextEncoder().encode(JSON.stringify({ data: [data, tag] }) + "\n").buffer;
@@ -205,4 +206,33 @@ test("ignores late history and leaves a conversation when access is revoked", ()
   assert.deepEqual(state.posts.map((p) => p.id), [1, 3, 4]);
   assert.equal(state.update(snapshot), false);
   assert.equal(state.page, "friends");
+});
+
+test("swipes follow horizontal movement and leave vertical scrolling alone", () => {
+  const swipe = (points, direction = 1) => {
+    const node = Object.assign(new EventTarget(), { clientWidth: 390 });
+    const log = [];
+    onSwipe(node, { allow: () => direction, move: (distance) => log.push(distance), end: (done) => log.push(done) });
+    let prevented = false;
+    points.forEach(([x, y, time], i) => {
+      const last = i === points.length - 1;
+      const event = new Event(i === 0 ? "touchstart" : last ? "touchend" : "touchmove", { cancelable: true });
+      Object.defineProperty(event, "timeStamp", { value: time });
+      event.touches = last ? [] : [{ clientX: x, clientY: y }];
+      node.dispatchEvent(event);
+      prevented ||= event.defaultPrevented;
+    });
+    return { log, prevented };
+  };
+  // A slow drag past a third of the width.
+  assert.deepEqual(swipe([[50, 300, 0], [120, 302, 200], [220, 305, 600], [220, 305, 900]]), { log: [70, 170, true], prevented: true });
+  // A short drag that stops, and a short flick.
+  assert.equal(swipe([[50, 300, 0], [90, 300, 300], [90, 300, 600]]).log.at(-1), false);
+  assert.equal(swipe([[50, 300, 0], [90, 300, 40], [90, 300, 50]]).log.at(-1), true);
+  // Flicking back cancels a long drag.
+  assert.equal(swipe([[50, 300, 0], [300, 300, 300], [250, 300, 340], [250, 300, 350]]).log.at(-1), false);
+  // Vertical, mostly vertical and wrong-way movement is never captured, even if it turns later.
+  for (const points of [[[50, 300, 0], [52, 340, 50], [200, 345, 100], [200, 345, 110]], [[50, 300, 0], [80, 330, 50], [80, 330, 60]],
+    [[200, 300, 0], [100, 300, 50], [100, 300, 60]]]) assert.deepEqual(swipe(points), { log: [], prevented: false });
+  assert.equal(swipe([[200, 300, 0], [100, 300, 50], [100, 300, 60]], -1).log.at(-1), true);
 });

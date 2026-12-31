@@ -18,6 +18,7 @@ from tools.panel_managers import BACKUP_TASKS, Backups, Releases, perform
 from tools.panel_migrations import Migrations
 from tools.panel_release import Notice
 from tools.panel_git_view import GitView
+from tools.panel_build import CHECK, PanelBuild, build as build_panel, self_check
 from tools import panel_git
 
 STYLE = """
@@ -65,13 +66,15 @@ class Operation(QThread):
                 try:
                     if self.command["kind"] == "git":
                         self.result = panel_git.perform(Path(self.folder), self.command["task"])
+                    elif self.command["kind"] == "panel_build":
+                        self.result = build_panel(Path(self.command["project"]))
                     else:
                         self.result = perform(self.command)
                 except Notice as error:
                     self.result = {"error": str(error)}
                 except Exception:
                     self.result = {"error": "Operation not confirmed. Check connectivity, permissions and project setup."}
-                if self.command["kind"] in ("build", "backup", "verify", "publish", "database", "prune"):
+                if self.command["kind"] in ("build", "backup", "verify", "publish", "database", "prune", "panel_build"):
                     self.report = None
                     self.report = request()
             elif self.action in ("test", "deploy"):
@@ -160,6 +163,11 @@ class Panel(QWidget):
         self.releases = Releases(self.deployment)
         self.views.addTab(self.backups, "Backups")
         self.views.addTab(self.releases, "Releases")
+        self.builder = PanelBuild(self.deployment)
+        self.views.addTab(self.builder, "Panel")
+        self.builder.requested.connect(lambda task: self.submit("manage", task))
+        self.builder.restarting.connect(self.hand_over)
+        self.mark_update()
         for page_widget in (self.backups, self.releases, self.migrations):
             page_widget.requested.connect(lambda task: self.submit("manage", task))
         self.accounts.requested.connect(lambda data: self.submit("status", data))
@@ -216,6 +224,19 @@ class Panel(QWidget):
             if self.views.currentWidget() == self.migrations and not self.job and self.deployment.folder.text():
                 self.migrations.scan()
 
+    def mark_update(self) -> None:
+        """Show on the tab itself when the project has other panel code than this build."""
+        self.builder.refresh()
+        self.views.setTabText(self.views.indexOf(self.builder), "Panel  ●" if self.builder.outdated else "Panel")
+
+    def hand_over(self) -> None:
+        """Exit after the new panel has started, letting a status poll finish first."""
+        self.closing = True
+        self.timer.stop()
+        self.hide()
+        if not self.job:
+            QApplication.quit()
+
     def resume_workflow(self, task: dict) -> None:
         """Keep publication and server replacement behind their own confirmations."""
         if task["flow"] == "deploy" and task["bundle"] is self.deployment.tested:
@@ -255,6 +276,8 @@ class Panel(QWidget):
                     self.releases.status.setPlainText(status)
                 elif command["flow"] == "deploy":
                     self.deployment.report.appendPlainText(status)
+            elif kind == "panel_build":
+                self.builder.status.setPlainText("Testing, building and checking the new panel. This takes about a minute…")
             elif kind in BACKUP_TASKS:
                 self.backups.status.setText(messages[kind])
             else:
@@ -263,6 +286,7 @@ class Panel(QWidget):
         self.backups.setEnabled(action == "status")
         self.migrations.setEnabled(action == "status")
         self.releases.setEnabled(action == "status")
+        self.builder.setEnabled(action == "status")
         if action in ("test", "deploy"):
             self.deployment.report.setPlainText("Running isolated tests on Ubuntu…")
         self.deployment.setEnabled(action == "status")
@@ -292,6 +316,7 @@ class Panel(QWidget):
         self.backups.setEnabled(True)
         self.migrations.setEnabled(True)
         self.releases.setEnabled(True)
+        self.builder.setEnabled(True)
         self.accounts.setEnabled(True)
         self.deployment.setEnabled(True)
         if job.output:
@@ -308,11 +333,16 @@ class Panel(QWidget):
             return
         else:
             self.display(job.report)
+            self.mark_update()
             if not self.isVisible():
                 self.show()
         if job.action == "manage":
             if job.command["kind"] == "git":
                 self.git.display(job.command["task"], job.result)
+            elif job.command["kind"] == "panel_build":
+                self.builder.display(job.result)
+                if self.closing:
+                    return
             elif job.command["kind"] == "database":
                 self.migrations.display(job.command, job.result)
                 if not self.job:
@@ -394,5 +424,9 @@ class Panel(QWidget):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    if CHECK in sys.argv:
+        # A new build opens its own window code without SSH before it may replace this one.
+        Panel.submit = lambda *_: None
+        sys.exit(self_check(Panel, Path(sys.argv[-1])))
     window = Panel()
     sys.exit(app.exec())

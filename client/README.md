@@ -1,12 +1,12 @@
 # SuperApp desktop client
 
-[Download 0.2.4 for Windows x64](https://github.com/TonzN/Server-project/releases/tag/v0.2.4) · [See the demo](../README.md) · [Understand the system](../docs/architecture.md)
+[Download 0.5.0 for Windows x64](https://github.com/TonzN/Server-project/releases/tag/v0.5.0) · [See the demo](../README.md) · [Understand the system](../docs/architecture.md)
 
-Open `SuperApp-0.2.4.exe`. Close older windows before signing in with the same account. Builds up to 0.2.0 cannot sign in or update themselves. Download 0.2.4 manually once to move to the new update flow.
+Open `SuperApp-0.5.0.exe`. Close older windows before signing in with the same account. Server 4 requires 0.5.0 or newer. Builds up to 0.2.0 cannot update themselves, so download the current version once. The source is at 0.6.0, the next release.
 
 ## First session
 
-The local [Signal DM preview](../docs/signal-dms.md) requires a native extension and migration 008. Use **Safety number** to compare identities. One Windows profile per account is supported. The published 0.2.4 build predates this feature.
+[Encrypted direct messages](../docs/signal-dms.md) arrived in 0.5.0. Both friends must have signed in once with that version. Use **Safety number** to compare identities. One Windows profile per account is supported, without key recovery.
 
 1. Choose **Log in** or **Create account**. Registration requires matching passwords. Enter advances through the fields and submits from the last field. **Back** clears the form.
 2. Under **Friends**, select **Add friend** and enter an exact username. The recipient opens **Requests → Accept**. Select **Message** to start a private conversation. Friends can retrieve messages sent while they were offline.
@@ -16,13 +16,17 @@ The local [Signal DM preview](../docs/signal-dms.md) requires a native extension
 
 Use two windows and two different accounts to try both sides of an invitation. If the connection drops or the session expires, log in again. Check history before resending an unconfirmed message. Legacy direct messages remain separate from the friend inbox.
 
+## Message appearance
+
+The message under the pointer is lightly highlighted. **Settings → Message box theme** switches between **Clean** (the default, same color as the chat), **Filled** and **Outlined**. The choice is stored on this PC. The iPhone app has the same setting.
+
 ## Edit and delete
 
-In the development client, edit directly in the message row. **Enter** saves, **Shift+Enter** inserts a line and **Esc** cancels. The normal chat row and deletion preview share the same initials, author and local timestamp. The editor keeps your draft during a refresh or a rejected save. Switching conversations closes the editor.
+Edit directly in the message row. **Enter** saves, **Shift+Enter** inserts a line and **Esc** cancels. The normal chat row and deletion preview share the same initials, author and local timestamp. The editor keeps your draft during a refresh or a rejected save. Switching conversations closes the editor.
 
 Right-click your own message to **Edit message**, **Copy text** or **Delete message**. Edits support up to 4,000 characters. The delete dialog previews the post and defaults to Cancel. Confirming removes the message from chat and future history pages. A deletion audit records the time and encrypted references. Existing backups and copies made by other people may still contain earlier text.
 
-## Emoji and communities (development client)
+## Emoji and communities
 
 Use the smiley inside the message field or beside the edit controls. Search by English name and click a result. Typing the final colon in `:smile:`, `:heart:` or `:thumbsup:` inserts the Unicode character at the cursor. Unknown codes stay as text. Windows supplies the glyphs, so some newer characters and flags may display differently across devices. Install the updated [client dependencies](requirements.txt) before running or packaging the client.
 
@@ -30,7 +34,7 @@ Click **Members** at the top of the chat to hide or show the panel on the right 
 
 Use **Settings → Choose picture** to preview and share a profile picture. **Remove** restores your initials. Friends and people in your groups and servers can see your picture, including beside your messages. Other users see initials. Only a cropped 48 × 48 image is uploaded. Previously downloaded copies cannot be recalled.
 
-Owners can rename a server or group under **Server settings** or **Group settings**. Server owners can also preview, replace or remove a square image. Choose a PNG, JPEG or WebP up to 24 megapixels. The client sends only the cropped 48 × 48 pixels. Owners and admins can use **Server settings → Rename channel**. These controls require the updated backend and migrations 005 and 006.
+Owners can rename a server or group under **Server settings** or **Group settings**. Server owners can also preview, replace or remove a square image. Choose a PNG, JPEG or WebP up to 24 megapixels. The client sends only the cropped 48 × 48 pixels. Owners and admins can use **Server settings → Rename channel**.
 
 ## Unread messages and notifications
 
@@ -40,7 +44,7 @@ The client renews its token automatically during a connected session. Log in aga
 
 ## Updates
 
-On 0.2.1–0.2.3, restart and select **Update and restart**. Declining exits the client. The server requires 0.2.4.
+When a release is required, declining it exits the client. Version 0.5.0 was required for everyone.
 
 The packaged app checks public GitHub Releases when it starts, including prereleases. It retrieves metadata first. **Update and restart** approves the executable download. **Not now** skips an optional update. **Exit** declines a required update. If GitHub is unreachable, restart to retry. The server enforces the minimum version independently.
 
@@ -53,21 +57,22 @@ Use PowerShell in the repository root with Python 3.10 or newer.
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r client/requirements.txt
-.\.venv\Scripts\python.exe -m unittest client.test_auth client.test_updates -v
-.\.venv\Scripts\python.exe -m client
+.\.venv\Scripts\python.exe -m unittest client.test_auth client.test_updates client.test_voice -v
 ```
 
-The tests use simulated network calls and temporary files. Running the app from source bypasses the packaged updater and connects to the development endpoint configured in [transport.py](transport.py).
+The tests use simulated network calls and temporary files. `client.test_secure_dm` also needs the [native Signal extension](../docs/signal-dms.md#build-and-isolated-checks).
+
+`python -m client` starts the app from source without the packaged updater. It uses the endpoint in [transport.py](transport.py). The live service refuses login from source since 0.5.0, so point it at an isolated server.
 
 ## Build and publish on Windows
 
 Use **Releases** in the local Server 4 Control Panel. Select the project under **Deployment** first. Enter a unique increasing numeric version, optional title and notes. The test-release checkbox defaults to on. Both test and stable releases can trigger update offers.
 
-**Build & sign** stages the latest pushed dev-build commit available locally, overrides the version only in staging, runs desktop tests, builds the EXE and signs the update manifest. Set **Minimum** before building to include a minimum client version in the signed update. For example, version 0.3.0 with minimum 0.2.4 keeps the update optional for 0.2.4. With minimum 0.3.0, older clients must update to continue. Changing either field invalidates the previous build selection. The minimum must be at least the staged server configuration floor and at most the release version. **Review & publish** checks migration status, prompts for approval and validates both uploads before publishing the GitHub draft. Rebuild if dev-build moves. See the [operator workflow](../ARBEIDSFLYT.md).
+**Build & sign** stages the latest pushed dev-build commit available locally, overrides the version only in staging, runs desktop tests, builds the EXE and signs the update manifest. Set **Minimum** before building to include a minimum client version in the signed update. For example, version 0.6.0 with minimum 0.5.0 keeps the update optional for 0.5.0. With minimum 0.6.0, older clients must update to continue. A blank field uses the live minimum. Changing either field invalidates the previous build selection. The minimum must be at least the staged server configuration floor and at most the release version. **Review & publish** checks migration status, prompts for approval and validates both uploads before publishing the GitHub draft. Rebuild if dev-build moves. See the [operator workflow](../ARBEIDSFLYT.md).
 
 ### Manual alternative
 
-Set the version in [__init__.py](__init__.py). Close any running copy of the executable you intend to replace.
+Set the version in [__init__.py](__init__.py). The panel ignores this value and uses its own **Version** field. Close any running copy of the executable you intend to replace.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install "pyinstaller>=6.11,<7" "pywin32>=308"
@@ -80,13 +85,13 @@ The [builder](../tools/build_client.py) writes `dist/SuperApp-<version>.exe`. Ke
 .\.venv\Scripts\python.exe -m tools.sign_client
 ```
 
-The [signing tool](../tools/sign_client.py) requires the publisher's existing Windows account and DPAPI-protected private key outside Git. Upload the EXE and `dist/SuperApp-Windows.json` together to a GitHub release tagged `v<version>`. Do not modify the files after signing.
+Without `--minimum`, the tool signs the floor from `server4/config.json`. Pass the live minimum instead, for example `--minimum 0.5.0`. The [signing tool](../tools/sign_client.py) requires the publisher's existing Windows account and DPAPI-protected private key outside Git. Upload the EXE and `dist/SuperApp-Windows.json` together to a GitHub release tagged `v<version>`. Do not modify the files after signing.
 
-Deploy the policy-aware Server 4 first. Leave Minimum blank to keep the current login requirement. After publication the panel verifies the public signed manifest and executable, then activates the minimum over SSH for new logins without restarting. If activation fails, retry in the same panel session. See [release verification](../docs/architecture.md#releases-and-verification).
+Leave **Minimum** blank to keep the current login requirement. After publication the panel verifies the public signed manifest and executable, then activates the minimum over SSH for new logins without restarting. If activation fails, retry in the same panel session. See [release verification](../docs/architecture.md#releases-and-verification).
 
 ## Release admission
 
-After the first mandatory publication with the updated panel and backend, use the official Windows executable for registration and login. No manual device approval is required. Running from Python remains available against isolated development servers. If a published build is rejected, check the panel activation result before publishing again. See [file verification and limitations](../server4/docs/websocket-access.md).
+Release 0.5.0 turned on file verification. Registration and login on the live service need an official Windows build from 0.5.0 onward. No manual device approval is required. If a published build is rejected, check the panel activation result before publishing again. See [file verification and limitations](../server4/docs/websocket-access.md).
 
 ## Voice and profiles
 

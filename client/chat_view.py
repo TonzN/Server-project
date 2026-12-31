@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 from client.message_actions import DeleteDialog, InlineEdit, message_card, message_menu
 from client.text import ROLES
-from client.widgets import Composer, button, label, panel, pick_emoji, profile_avatar, scroll
+from client.widgets import MESSAGE_THEMES, Composer, button, label, panel, pick_emoji, profile_avatar, scroll
 
 
 class ChatView:
@@ -218,7 +218,9 @@ class ChatView:
         board = None
         if not self.cards:
             board, self.rows = panel()
-            self.rows.setSpacing(3 if self.settings.value("compact", False, type=bool) else 12)
+            # Clean messages have no visible box, so their own padding separates them.
+            compact, clean = self.settings.value("compact", False, type=bool), self.message_theme() == "clean"
+            self.rows.setSpacing((0 if clean else 3) if compact else (4 if clean else 12))
             self.rows.addStretch()
         # Build replacements before removing old cards, which may still hold the editor.
         cards = {}
@@ -252,9 +254,14 @@ class ChatView:
         QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
         bar.setValue(bar.maximum() - offset if older else (position if offset else bar.maximum()))
 
+    def message_theme(self) -> str:
+        """Return the saved box theme, or the default if this version does not know it."""
+        theme = self.settings.value("message_theme", "clean")
+        return theme if theme in MESSAGE_THEMES else "clean"
+
     def post_card(self, msg: dict, editing: bool, show_time: bool) -> QWidget:
         """Build one message, with the inline editor in place of the text while editing."""
-        line, entry = message_card(msg, "card", 10, show_time)
+        line, entry = message_card(msg, MESSAGE_THEMES[self.message_theme()][1], 10, show_time)
         if self.state.page == "dm" and not msg.get("encrypted"):
             entry.addWidget(label("Legacy message · not end-to-end encrypted", "muted"))
         if editing:

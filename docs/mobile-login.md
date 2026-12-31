@@ -1,6 +1,6 @@
 # Mobile sign-in without a PC
 
-The owner chose independent phone access and approved a local build of step 1 on 2026-12-31. It is implemented and tested locally, not deployed. The live service still requires a verified Windows client. Both phone switches are off until the operator opens them under **Users** in the panel.
+The owner chose independent phone access and approved a local build of step 1 on 2026-12-31. The server code was deployed the same day. See the [handoff](../AGENTSNOTES.md) for current status. Both phone switches are off until the operator opens them under **Users** in the panel.
 
 ## Step 1. Sign in and register on the phone
 
@@ -53,7 +53,7 @@ Replies added for phones: `mobile_closed` and `registration_closed`. Forbidden o
 
 ## Work split and rollout
 
-1. Done locally by Claude, including Safari and the panel. An independent review by Codex remains.
+1. Built by Claude, including Safari and the panel. An independent review by Codex remains.
 2. Test both the verified Windows path and the mobile path against disposable PostgreSQL. Include type switching, token renewal, stale socket cleanup, operator revocation and failed origin checks.
 3. After separate rollout approval, install with both switches off. Test existing accounts first, then open registration after checking denial rates. No schema migration is proposed.
 4. To roll back, disable registration and login, revoke active mobile sessions through the panel, then verify desktop login and reject a new mobile attempt. Keep the Windows release policy unchanged.

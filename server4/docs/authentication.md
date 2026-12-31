@@ -6,11 +6,13 @@ Server 4 uses `auth_context.authenticated` for actions that operate on
 **already logged-in** sessions. The WebSocket client still calls handlers
 with exactly `(data, token)`.
 
-Since 0.2.1, `veus`, `create_user` and `set_user` require a string
-`data.client_version` such as `"0.2.4"`. A missing, malformed or older
+`veus`, `create_user` and `set_user` require a string
+`data.client_version` such as `"0.6.0"`. A missing, malformed or older
 version returns `update_required` with the original tag before account access.
 The server compares three numeric components against the active login minimum,
-with `minimum_client_version` in config.json as a floor. The transport field `v` remains 1. This is a compatibility
+with `minimum_client_version` in config.json as a floor. The operator sets the
+active minimum per release. It has been 0.5.0 since that release, which also
+turned on the [Windows file check](websocket-access.md#automatic-windows-release-check). The transport field `v` remains 1. This is a compatibility
 check. A custom client can declare another version, so authentication and
 authorization must still be enforced independently.
 
@@ -63,15 +65,6 @@ Pre-login actions (`veus`, `set_user`, `create_user`) must retain their
 special handshake behavior. The decorator cannot be used before a session
 exists. Functions handling disconnect/cleanup also have distinct inputs.
 
-### Removed prototypes
-Removed unused prototype helpers `message_manage`,
-`parse_data_payload`, `logging`, `error_catching`,
-`server_security`, `new_message_group`, `_auto_group`,
-`old_message_user`, `friend_request`, `show_room_users`,
-`_join_room`, `wait_for`, `get_dm_key`,
-`update_user_json_profile`, `add_user_json_profile` and
-`db_to_json`. Functions registered as public actions, along with
-legacy JSON routines still referenced by active code, remain.
-
+### Tests
 Offline tests cover sync and async `auth_user` injection and denied ping.
 Integration tests verify login with accounts in a disposable PostgreSQL cluster.

@@ -2,11 +2,11 @@
 
 **A Windows chat app for friends and small communities.** Send a private message, invite a few people to a group chat, or create a server with separate text channels for each topic.
 
-Open the [iPhone and iPad preview](https://vps-5510.onecom-cloud.one/app/) in Safari to try installation. Live sign-in and registration still require the Windows app. See [mobile status](ios/README.md).
+There is also an [iPhone and iPad preview](https://vps-5510.onecom-cloud.one/app/) for Safari. It installs from the browser and is built to work [without a PC](docs/mobile-login.md). Phone sign-in stays closed until the operator opens it. See [mobile status](ios/README.md).
 
 This repository also contains the [Python backend](server4/) and a separate [Windows control panel](#server-4-control-panel) for running the service, managing accounts and shipping updates. [Read the development log](blog/30-12-2026.md).
 
-[**Download SuperApp 0.2.4 for Windows x64**](https://github.com/TonzN/Server-project/releases/download/v0.2.4/SuperApp-0.2.4.exe) · [Release notes](https://github.com/TonzN/Server-project/releases/tag/v0.2.4) · [System architecture](docs/architecture.md) · [Report a bug](https://github.com/TonzN/Server-project/issues)
+[**Download SuperApp 0.5.0 for Windows x64**](https://github.com/TonzN/Server-project/releases/download/v0.5.0/SuperApp-0.5.0.exe) · [Release notes](https://github.com/TonzN/Server-project/releases/tag/v0.5.0) · [System architecture](docs/architecture.md) · [Report a bug](https://github.com/TonzN/Server-project/issues)
 
 ![SuperApp demo showing friend requests, a server channel, live replies and the member list](docs/media/superapp.gif)
 
@@ -14,14 +14,14 @@ This repository also contains the [Python backend](server4/) and a separate [Win
 
 ## Try it with a friend
 
-1. Open **SuperApp-0.2.4.exe**. No installer or Python setup is needed. Choose **Create account** or **Log in**.
+1. Open **SuperApp-0.5.0.exe**. No installer or Python setup is needed. Choose **Create account** or **Log in**.
 2. Choose **Friends → Add friend** and enter your friend's exact username. They can choose **Requests → Accept**.
-3. Select **Message** to chat privately. Your friend can read the message when they come back online.
+3. Select **Message** to chat privately. Both of you must have signed in once with 0.5.0 or newer. Your friend can read the message when they come back online.
 4. Use **Group chats** for a single shared conversation. For several topics, click **+** on the far left to create a server. Open **Members → Invite by username** to bring people in.
 
-**Upgrading from 0.2.1–0.2.3?** Choose **Update and restart** at launch. Server 4 requires 0.2.4.
+**Upgrading?** From 0.2.1 onward, choose **Update and restart** at launch. Server 4 requires 0.5.0. Version 0.2.0 needs one manual download.
 
-**Test release.** The app connects to a shared development server. Use a test password you don't use elsewhere and keep sensitive information out of chats. Windows may warn about the unsigned executable. Version 0.2.0 requires a one-time manual upgrade. From 0.2.1 onward, the app checks GitHub at startup and asks before downloading updates.
+**Test release.** The app connects to a shared development server. Use a test password you don't use elsewhere and keep sensitive information out of chats. Windows may warn about the unsigned executable. The app checks GitHub at startup and asks before downloading updates.
 
 ## Find your way around
 
@@ -39,7 +39,13 @@ This repository also contains the [Python backend](server4/) and a separate [Win
 
 Unread counts follow your account across sessions. When the app is active and you reach the bottom of a conversation, the client marks the latest loaded message as read. Optional Windows notifications leave out the message text and work while the app is running.
 
-In **0.2.4**, right-click your own message to edit, copy or delete it. A preview lets you check the message before confirming deletion. Deleted messages disappear from the conversation for everyone.
+Right-click your own message to edit, copy or delete it. A preview lets you check the message before confirming deletion. Deleted messages disappear from the conversation for everyone.
+
+## Voice and privacy
+
+Servers can have voice channels for up to eight people. You join muted, and choose microphone and speakers under **Settings → Voice settings**.
+
+Since **0.5.0**, new direct messages between friends are [encrypted on the two PCs](docs/signal-dms.md). Compare the **Safety number** with your friend to confirm who you are talking to. Use one Windows profile per account. The keys cannot be recovered if that profile is lost. The encryption has not had an independent security review. The server can still read group chats, channels, global chat and older direct messages.
 
 ## How it works
 
@@ -47,7 +53,7 @@ In **0.2.4**, right-click your own message to edit, copy or delete it. A preview
 
 The PyQt6 client talks to a Python WebSocket service over TLS. PostgreSQL stores friendships, invitations, memberships and messages. The service keeps active connections in memory. A **server** in the interface is a private community hosted by that service.
 
-Login replaces the short-lived connection token with a session token bound to that socket. The client renews it before expiry for up to 24 hours. Server 4 limits requests per account and applies a higher shared limit per IP. Read positions are encrypted at rest. The [Signal DM preview](docs/signal-dms.md) in development protects new one-to-one messages on Windows. Older releases, group chats, channels and global chat remain server-readable.
+Login replaces the short-lived connection token with a session token bound to that socket. The client renews it before expiry for up to 24 hours. Server 4 limits requests per account and applies a higher shared limit per IP. Read positions are encrypted at rest.
 
 [**Read the system guide**](docs/architecture.md) for diagrams, the login sequence, a complete message trace, permission checks, database tables and the update process.
 
@@ -71,7 +77,7 @@ The operator opens a separate Windows app with an authorized SSH key. The overvi
 
 **Server deployment** tests a snapshot of the local checkout against disposable PostgreSQL on Ubuntu. If migrations or grants are missing, the panel offers to create and verify an encrypted backup, apply the SQL and recheck the result before installation. If startup fails, the installer attempts to restore the previous code. **Backups** creates encrypted database archives on the host and verifies existing copies.
 
-**Client publication** builds from the latest pushed `dev-build` commit. Migration differences trigger an extra confirmation. Users choose whether to download the update. A required minimum version can prevent login until they upgrade.
+**Client publication** builds from the latest pushed `dev-build` commit. Migration differences trigger an extra confirmation. Users choose whether to download the update. A required minimum version prevents login until they upgrade.
 
 [Operator setup](server4/README.md#windows-control-panel) · [How deployments and releases differ](docs/architecture.md#operator-workflows) · [Development log](blog/30-12-2026.md)
 
@@ -79,20 +85,21 @@ The operator opens a separate Windows app with an authorized SSH key. The overvi
 
 The default branch is `dev-build`. The current application lives in [client/](client/) and [server4/](server4/). The older `main` and `lab` branches remain available for reference.
 
-To run the desktop client from a checkout, use Windows PowerShell and Python 3.10 or newer from the repository root.
+To set up the desktop client from a checkout, use Windows PowerShell and Python 3.10 or newer from the repository root.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r client/requirements.txt
-.\.venv\Scripts\python.exe -m client
+.\.venv\Scripts\python.exe -m unittest client.test_auth client.test_updates client.test_voice -v
 ```
 
-This connects to the shared development service. For local testing with synthetic data, see the [isolated test setup](server4/README.md).
+`python -m client` opens the app, but the shared service only accepts official builds and refuses login from source. For testing against a server with synthetic data, see the [isolated test setup](server4/README.md#full-suite).
 
 | I want to… | Start here |
 | --- | --- |
 | Build, test or sign the Windows client | [Desktop guide](client/README.md) |
+| Work on the iPhone and iPad app | [Mobile guide](ios/README.md) · [Phone sign-in](docs/mobile-login.md) |
 | Run the backend or integration suite | [Server 4 guide](server4/README.md) |
 | Trace a WebSocket request | [Protocol](server4/docs/data-contracts.md) · [Social actions](server4/docs/phase4.md) |
-| See what's still in progress | [Roadmap](ROADMAP.md) · [Backlog](TODO.md) · [CI runs](https://github.com/TonzN/Server-project/actions/workflows/server4.yml) |
+| See what's still in progress | [Status](AGENTSNOTES.md) · [Backlog](TODO.md) · [CI runs](https://github.com/TonzN/Server-project/actions/workflows/server4.yml) |
 | Follow the maintainer workflow in Norwegian | [Arbeidsflyt](ARBEIDSFLYT.md) · [Drift](server4/docs/drift.md) |

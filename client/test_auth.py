@@ -1,13 +1,15 @@
 """Run with python -m unittest client.test_auth -v. No server connection is made."""
 import os
+import shutil
+import tempfile
 import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QEvent, QObject, Qt
+from PyQt6.QtCore import QEvent, QObject, QPoint, QSettings, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QWidget
+from PyQt6.QtWidgets import QApplication, QComboBox, QLabel, QLineEdit, QPushButton, QWidget
 
 from client.state import State
 from client.window import Window
@@ -335,6 +337,45 @@ class AuthTests(unittest.TestCase):
         w.worker.submit.assert_called_once_with("global_history", {}, generation=w.state.generation, older=False)
         w.receive("denied", dict(page, code="rate_limited"))
         self.assertTrue(w.state.behind())
+
+    def test_message_theme(self) -> None:
+        """Clean boxes match the chat, hover lights one message and the choice is saved."""
+        w = self.window
+        w.worker = self.worker.return_value
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        w.settings = QSettings(os.path.join(folder, "fixture.ini"), QSettings.Format.IniFormat)
+        w.state = State("ada")
+
+        def colors(theme: str | None = None) -> list:
+            """Return the background of a message at rest and under the pointer."""
+            if theme:
+                w.navigate("settings")
+                box = next(b for b in w.centralWidget().findChildren(QComboBox)
+                           if b.accessibleName() == "Message box theme")
+                box.setCurrentIndex(box.findData(theme))
+                box.activated.emit(box.currentIndex())
+            w.navigate("global")
+            w.state.posts = [dict(id=i, author="bob", body="fixture", sent=None) for i in (1, 2)]
+            w.show_posts(False)
+            self.app.processEvents()
+            card, other = w.cards[1][2], w.cards[2][2]
+            shades = []
+            for target in (w.composer, card.findChildren(QLabel)[-1]):
+                QTest.mouseMove(target)
+                QTest.qWait(30)
+                image = w.grab().toImage()
+                shades.append(image.pixelColor(card.mapTo(w, card.rect().bottomRight() - QPoint(20, 4))).name())
+            self.assertEqual(image.pixelColor(other.mapTo(w, other.rect().bottomRight() - QPoint(20, 4))).name(),
+                             shades[0])
+            return shades
+
+        self.assertEqual(colors(), ["#191c27", "#222636"])
+        self.assertEqual(colors("filled"), ["#232736", "#2b3044"])
+        self.assertEqual(w.settings.value("message_theme"), "filled")
+        self.assertEqual(colors("outlined"), ["#191c27", "#222636"])
+        w.settings.setValue("message_theme", "unknown")
+        self.assertEqual(colors()[0], "#191c27")
 
     def test_card_reuse(self) -> None:
         """Only new and changed messages are drawn again, in order, with the scroll anchor kept."""

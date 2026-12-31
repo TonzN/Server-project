@@ -93,14 +93,65 @@ export const prompt = (title, action, { value = "", limit = 64, username = false
     h("button", { class: "primary" }, action))));
 });
 
+// Follow a one-finger horizontal swipe. allow() returns 1 for rightward, -1 for leftward or 0 to ignore it.
+// Vertical movement is left to the browser, so lists keep their native scrolling.
+export function onSwipe(node, { allow, move, end }) {
+  node.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1) return;
+    const { clientX: startX, clientY: startY } = event.touches[0];
+    const direction = allow(event);
+    if (!direction) return;
+    // A refresh can replace the touched element, which then receives events that no longer bubble.
+    const target = event.target;
+    let active = false, distance = 0, speed = 0, lastX = startX, lastTime = event.timeStamp;
+    const stop = () => {
+      target.removeEventListener("touchmove", step);
+      target.removeEventListener("touchend", lift);
+      target.removeEventListener("touchcancel", cancel);
+    };
+    const finish = (done) => {
+      stop();
+      if (active) end(done);
+    };
+    const step = (event) => {
+      if (event.touches.length !== 1) return finish(false);
+      const { clientX, clientY } = event.touches[0];
+      const along = (clientX - startX) * direction, across = Math.abs(clientY - startY);
+      if (!active) {
+        if (Math.hypot(along, across) < 10) return;
+        if (along < across * 1.3) return stop();
+        active = true;
+      }
+      if (event.cancelable) event.preventDefault();
+      speed = ((clientX - lastX) * direction) / Math.max(1, event.timeStamp - lastTime);
+      [lastX, lastTime, distance] = [clientX, event.timeStamp, Math.max(0, along)];
+      move(distance);
+    };
+    // A quick flick or a third of the width completes the move. A pause before lifting is not a flick.
+    const lift = (event) => {
+      const flick = event.timeStamp - lastTime < 100 ? speed : 0;
+      finish(flick > 0.4 || (flick > -0.4 && distance > node.clientWidth / 3));
+    };
+    const cancel = () => finish(false);
+    target.addEventListener("touchmove", step, { passive: false });
+    target.addEventListener("touchend", lift);
+    target.addEventListener("touchcancel", cancel);
+  }, { passive: true });
+}
+
 // Long press opens message actions, as iOS has no right click. Mouse users keep right click.
+// The touched class highlights the element until the finger lifts or starts scrolling.
 export function onHold(node, action) {
   let timer, x, y, fired;
-  const stop = () => clearTimeout(timer);
+  const stop = () => {
+    clearTimeout(timer);
+    node.classList.remove("touched");
+  };
   node.addEventListener("touchstart", (event) => {
     stop();
     fired = false;
     if (event.touches.length !== 1) return;
+    node.classList.add("touched");
     ({ clientX: x, clientY: y } = event.touches[0]);
     timer = setTimeout(() => {
       fired = true;

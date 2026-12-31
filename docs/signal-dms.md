@@ -1,6 +1,6 @@
-# Signal direct messages · local preview
+# Signal direct messages
 
-This preview protects new friend DMs and edits between updated Windows clients. Existing plaintext history stays readable and is labeled in the timeline. Global chat, channels, group chats and voice have separate security properties. No private Signal keys are stored in PostgreSQL. Account identifiers, contact relationships, message sizes, timestamps, edit and deletion activity remain visible to Server 4.
+Released in 0.5.0 without an independent security review. See [known limits](#known-limits). New friend DMs and edits are encrypted between two Windows clients. Existing plaintext history stays readable and is labeled in the timeline. Global chat, channels, group chats and voice have separate security properties. No private Signal keys are stored in PostgreSQL. Account identifiers, contact relationships, message sizes, timestamps, edit and deletion activity remain visible to Server 4.
 
 ## First use
 
@@ -31,11 +31,13 @@ rustup toolchain install 1.98.1 --profile minimal
 
 Install the client requirements with the same Python interpreter that runs the build. The script uses the compiler bundled in `protoc-wheel-0` via `protoc.PROTOC_EXE`. This works even when GitHub Actions places the launcher in a separate Scripts directory.
 
-The build uses Cargo.lock and a pinned libsignal revision. The extension is generated locally as `client/superapp_signal.pyd` and bundled into the release. The updated operator panel builds it before client tests. The server needs no Rust runtime. Run the panel from the updated source or rebuild it first so the deployment archive includes `client/secure_dm.py`.
+The build uses Cargo.lock and a pinned libsignal revision. The extension is generated locally as `client/superapp_signal.pyd` and bundled into the release. The operator panel builds it before the client tests. The server needs no Rust runtime.
 
-## Before deployment
+## Known limits
 
+- **Phones.** Each account owns one immutable device bundle, so a phone cannot join. See [step 2 of phone sign-in](mobile-login.md#step-2-direct-messages-on-the-phone).
 - This integration has not had an independent security review. It uses signed reusable prekeys, with no one-time EC prekey inventory or scheduled rotation. Review prekey lifecycle, first-contact trust, lost-device recovery, long offline gaps, out-of-order delivery and deletion semantics before using sensitive data.
-- Review the [upstream AGPL-3.0 license and unsupported third-party API notice](https://github.com/signalapp/libsignal/tree/v0.110.0) before distribution. This client uses Signal's library with SuperApp's own messaging service. It does not communicate with Signal accounts.
-- Test two real Windows installations and the packaged executable with disposable accounts. Coordinate a mandatory update, since existing clients can still attempt plaintext submissions. The new backend rejects them. End existing legacy sessions during rollout.
-- The owner must verify a backup and apply [migration 008](../server4/migrations/008_signal_dm.sql) and [grants](../tools/social_grants.sql) before installing the updated server. The migration is additive. An old server build does not enforce the encrypted-write requirement and must not serve as a silent fallback.
+- Review the [upstream AGPL-3.0 license and unsupported third-party API notice](https://github.com/signalapp/libsignal/tree/v0.110.0) and settle how the terms apply. Release 0.5.0 already includes the library. This client uses Signal's library with SuperApp's own messaging service. It does not communicate with Signal accounts.
+- Two packaged clients on separate PCs have not been tested. Use disposable accounts.
+- Clients older than 0.5.0 would send plaintext. The server rejects both their messages and their logins.
+- Never roll the server back past [migration 008](../server4/migrations/008_signal_dm.sql) as a workaround. Older builds do not enforce encrypted writes.

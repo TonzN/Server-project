@@ -5,7 +5,9 @@
 Run commands from the repository root. The current desktop client requires
 the [versioned login flow](docs/authentication.md) and [social API](docs/phase4.md).
 
-Before a fresh installation, follow [migration 002 and read position key setup](docs/session-and-unread.md).
+What is deployed right now is in the [handoff](../AGENTSNOTES.md).
+
+Before a fresh installation, follow the [read position key setup](docs/session-and-unread.md#setup).
 The launcher does not create the key or migrate the live database.
 
 ## Windows control panel
@@ -19,6 +21,9 @@ and filtered event codes. The Users tab separately requests limited account fiel
 to systemctl for server4.service and psql as postgres.
 
 Build locally with `python -m tools.build_panel` using the Windows build environment.
+From an installed panel, **Panel → Build newest** tests, builds and start-checks the saved
+project files, then switches after approval. The previous EXE stays beside the new one
+as `.previous.exe`. See [panel_build.py](../tools/panel_build.py).
 The operator EXE stays off the public client release. It checks the host key and
 requires noninteractive SSH public-key access as the configured Ubuntu operator
 before showing data and on each action. No key is packaged. An SSH failure hides
@@ -29,7 +34,7 @@ private `.logs/online.sock` (0600). Connection and Login tabs share random
 per-connection references. Messages and Warnings filter the same recent 800
 events. The VPS tab computes rates between polls on the Ubuntu default interface.
 CPU, memory, disk and network are VPS-wide. History lives in the running panel.
-The development backend requires migrations 001–006. For an existing 004 installation, back up first, then apply [005_space_icons.sql](migrations/005_space_icons.sql), [006_profile_images.sql](migrations/006_profile_images.sql) and [social_grants.sql](../tools/social_grants.sql) as schema owner before installing this code. The new grants allow channel name updates and access to the profile image table. Deploy the backend before publishing the new client. Icons use Base64 text so older server code can still serialize space rows after a rollback.
+The backend requires migrations 001–009 and [the grants](../tools/social_grants.sql). Use the [Migrations tab](#migrations) for an existing database. Deploy the backend before publishing a client that depends on it.
 
 ## Git
 
@@ -53,13 +58,15 @@ Store off-host copies of the archives from `~/.local/state/server4/backups`. Sec
 
 [Windows releases](../client/README.md#build-and-publish-on-windows) compare migration IDs and SQL files before publication. Checks cannot detect unrecorded manual schema changes. A separate database approval is required before applying SQL. Publishing never installs server code.
 
-## Deployment and Users
+## Deployment and users
 
 Choose the trusted local repository root under **Deployment**. **Run tests** snapshots the server, migrations, selected client modules, tests and tools, including uncommitted files. Test data runs in a disposable PostgreSQL cluster. Uploaded Python runs as the Ubuntu operator, so only select trusted code. The displayed bundle identifier is a shortened SHA-256 digest.
 
 **Deploy tested build** re-tests the same in-memory archive. Later local changes require another test. The installer compares migration IDs with server4_dev before stopping the service. The panel offers a database update before the installation confirmation. The installer retains the previous directory, preserves server-managed state, restarts the service and checks that its PID owns the listener twice. A failed start attempts to restore the previous code and running state. A code rollback never reverts SQL. Verify WSS independently.
 
 **Users** requires a running Server 4. The private owner-only operator socket lists username, ID, global role, ban status and session reference. A ban disconnects the current session and persists until lifted. End session leaves future sign-ins enabled. Changes are audited with encrypted target and operation fields. Losing the read-position master key also breaks ban lookups and audit recovery, so preserve it securely. Basic and admin are account labels. Neither grants SSH privileges or changes space membership.
+
+The same tab opens and closes phone sign-in and phone registration. Both are off by default and stored in `~/.config/server4/mobile-policy.json`. Closing sign-in does not end existing phone sessions. See [phone sign-in](../docs/mobile-login.md).
 
 The [service unit](../tools/server4.service) is installed at
 `/etc/systemd/system/server4.service` on one.com. It runs as administrator,
@@ -89,7 +96,7 @@ occupied listener or an active launcher lock prevent installation. On success
 the launcher replaces ~/Server-project-dev/server4, retaining the previous
 directory as server4.previous until the next install. Only remote users.json
 is carried over. Other remote edits are replaced.
-Only hosts without the unit require keeping the fallback SSH terminal open. If startup fails after installation, the new
+Hosts without the systemd unit need the fallback SSH terminal kept open. If startup fails after installation, the new
 files remain installed and the previous version remains in server4.previous.
 
 The development listener uses ws://127.0.0.1:8765 on Ubuntu. External TLS and
@@ -150,7 +157,7 @@ validate tables or run migrations. The legacy users.json file is ignored.
 
 ## Reference
 
-- [Development standards](docs/standards.md) and [compatibility](docs/compatibility.md)
+- [Development standards](docs/standards.md) and [access rules](docs/websocket-access.md)
 - [System guide](../docs/architecture.md) and [social operations](docs/phase4.md)
 - [Data contracts](docs/data-contracts.md) and [request flow](docs/data-flow.md)
 - [Authentication](docs/authentication.md) and [room state](docs/room-refactor.md)

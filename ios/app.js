@@ -1,6 +1,6 @@
 // Views and user actions for iPhone and iPad. Mirrors client/window.py.
 import { ENDPOINT } from "./config.js";
-import { choose, confirm, h, icon, onHold, prompt } from "./dom.js";
+import { choose, confirm, h, icon, onHold, onSwipe, prompt } from "./dom.js";
 import { choosePicture, decode, encode } from "./images.js";
 import { Session, VERSION } from "./protocol.js";
 import { State } from "./state.js";
@@ -37,6 +37,7 @@ const ERRORS = {
 };
 const ROLES = { owner: "Owner", admin: "Administrator", member: "Member" };
 const CHATS = ["dm", "channel", "global"];
+const THEMES = [["clean", "Clean"], ["filled", "Filled"], ["outlined", "Outlined"]]; // same keys as client/widgets.py
 const SESSION_MS = 24 * 60 * 60 * 1000;
 const RETRY = [0, 3, 6, 10, 15, 15, 20, 20];
 
@@ -327,23 +328,88 @@ function stepBack() {
 }
 
 addEventListener("popstate", (event) => {
+  const forward = (event.state?.depth || 0) > depth;
   depth = event.state?.depth || 0;
-  if (state && opened) stepBack();
+  if (!state || opened === forward) return;
+  // Safari has already animated its own edge swipe. Do not slide a second time.
+  const animated = event.hasUAVisualTransition;
+  if (animated) app.classList.add("dragging");
+  if (forward) {
+    opened = true;
+    render();
+  } else stepBack();
+  if (animated) {
+    void app.offsetWidth;
+    app.classList.remove("dragging");
+  }
 });
 
-// Replacing a button under a finger would swallow the tap, so background updates wait for it to lift.
-let touching = false, waiting = false;
-addEventListener("pointerdown", () => (touching = true), true);
-for (const type of ["pointerup", "pointercancel"]) {
-  addEventListener(type, () => {
-    touching = false;
-    if (waiting) setTimeout(update, 60);
-  }, true);
+// Swipe right from a page to the menu, and left to return to the last page. The panes follow the finger.
+onSwipe(app, {
+  allow: (event) => {
+    const x = event.touches[0].clientX;
+    // The outer edges belong to Safari's own back and forward gestures.
+    if (!state || wide.matches || x < 24 || x > innerWidth - 24 || event.target.closest("input, textarea")) return 0;
+    return opened ? 1 : -1;
+  },
+  move: (distance) => {
+    // Members returns to its chat, not to the menu, so there is no pane to reveal.
+    if (!state || (opened && state.page === "members")) return;
+    const width = app.clientWidth, moved = Math.min(distance / width, 1);
+    const shown = opened ? 1 - moved : moved;
+    app.classList.add("dragging");
+    app.querySelector(".page").style.transform = `translateX(${(1 - shown) * 100}%)`;
+    app.querySelector(".nav").style.transform = `translateX(${shown * -22}%)`;
+  },
+  end: (done) => {
+    app.classList.remove("dragging");
+    for (const pane of app.querySelectorAll(".nav, .page")) pane.style.transform = "";
+    if (!done || !state) return;
+    if (!opened) reopen();
+    else {
+      // history.back() answers later. Start the transition now so the page does not bounce.
+      if (state.page !== "members") app.classList.remove("opened");
+      goBack();
+    }
+  },
+});
+
+function reopen() {
+  history.pushState({ depth: ++depth }, "");
+  opened = true;
+  render();
 }
 
+// Replacing an element under a finger swallows the tap or stops the scroll, so background updates wait.
+let touching = false, waiting = false, scrolled = 0, updateTimer;
+function lifted() {
+  touching = false;
+  if (waiting) setTimeout(update, 60);
+}
+addEventListener("touchstart", ({ target }) => {
+  touching = true;
+  // Listen on the target. Pointer events are cancelled as soon as scrolling starts.
+  const lift = (event) => {
+    target.removeEventListener("touchend", lift);
+    target.removeEventListener("touchcancel", lift);
+    if (!event.touches.length) lifted();
+  };
+  target.addEventListener("touchend", lift);
+  target.addEventListener("touchcancel", lift);
+}, { capture: true, passive: true });
+addEventListener("pointerdown", (event) => event.pointerType !== "touch" && (touching = true), true);
+for (const type of ["pointerup", "pointercancel"]) {
+  addEventListener(type, (event) => event.pointerType !== "touch" && lifted(), true);
+}
+addEventListener("scroll", () => (scrolled = performance.now()), { capture: true, passive: true });
+
 function update() {
+  clearTimeout(updateTimer);
   waiting = touching;
-  if (!touching) render();
+  if (touching) return;
+  // Let a list finish gliding after the finger lifts.
+  if (performance.now() - scrolled < 150) updateTimer = setTimeout(update, 160);
+  else render();
 }
 
 const channelKeys = (space) => space.channels.map((c) => "channel:" + c.id);
@@ -369,7 +435,8 @@ function row(text, action, { selected, keys = [], lead, trail } = {}) {
 
 function renderNav() {
   const nav = app.querySelector(".nav");
-  const scroll = nav.querySelector(".side-list")?.scrollTop || 0;
+  const lists = [".rail", ".side-list"];
+  const offsets = lists.map((list) => nav.querySelector(list)?.scrollTop || 0);
   const groups = state.spaces.filter((s) => s.kind === "group");
   const groupKeys = groups.flatMap(channelKeys);
   const homeKeys = ["global", ...groupKeys];
@@ -385,13 +452,13 @@ function renderNav() {
       channelKeys(s), () => openSide(s), s.icon_version ? "space:" + s.id : null)),
     h("button", { class: "tile", "aria-label": "Create server", onclick: () => ask("create", "name", "New server", { kind: "server" }) }, "+"));
 
-  nav.replaceChildren(rail, h("div", { class: "side" },
+  nav.replaceChildren(h("div", { class: "columns" }, rail, h("div", { class: "side" },
     h("header", {}, h("h1", {}, server ? server.name : "SuperApp"),
       server && server.role !== "member" && "icon_version" in server &&
         h("button", { class: "round", "aria-label": "Server settings", onclick: () => spaceOptions(server) }, icon("more"))),
-    h("div", { class: "side-list" }, server ? serverList(server) : homeList(groupKeys)),
-    accountPanel()));
-  nav.querySelector(".side-list").scrollTop = scroll;
+    h("div", { class: "side-list" }, server ? serverList(server) : homeList(groupKeys)))),
+    accountPanel());
+  lists.forEach((list, i) => (nav.querySelector(list).scrollTop = offsets[i]));
   const total = state.count([...homeKeys, ...state.spaces.flatMap(channelKeys)].filter((key, i, all) => all.indexOf(key) === i));
   document.title = total ? `(${total}) SuperApp` : "SuperApp";
 }
@@ -567,11 +634,26 @@ function settingsPage() {
       h("div", { class: "row" },
         own && h("button", { onclick: () => sure("Remove profile picture?", "", "Remove", "set_avatar", { icon: null }) }, "Remove"),
         h("button", { class: "primary", disabled: !state.supportsAvatars, onclick: () => choosePhoto() }, "Choose picture"))),
+    h("button", { class: "card", onclick: chooseTheme }, h("span", { class: "grow" }, "Message box theme"),
+      h("span", { class: "muted" }, THEMES.find(([key]) => key === messageTheme())[1])),
     toggle("compact", "Compact messages", false),
     toggle("time", "Show timestamps", true),
     h("p", { class: "muted note" }, "Messages arrive while SuperApp is open. Direct messages and voice are only available in the Windows app for now."),
     h("p", { class: "muted note" }, `SuperApp for iOS ${VERSION}`),
   ]];
+}
+
+// Ignore a stored value this version does not know.
+function messageTheme() {
+  const theme = settings.read("message_theme", "clean");
+  return THEMES.some(([key]) => key === theme) ? theme : "clean";
+}
+
+async function chooseTheme() {
+  const theme = await choose("Message box theme", THEMES);
+  if (!theme) return;
+  settings.write("message_theme", theme);
+  if (state) render();
 }
 
 /* ---------- Conversations ---------- */
@@ -637,8 +719,8 @@ const when = (sent) => new Date(sent.replace(/(\.\d{3})\d+/, "$1"));
 function renderPosts(older = false) {
   if (!view.posts) return;
   const { timeline, posts } = view;
-  const compact = settings.read("compact", false), timed = settings.read("time", true);
-  const signature = JSON.stringify([state.posts, state.more, state.loaded, compact, timed, editing?.id]);
+  const compact = settings.read("compact", false), timed = settings.read("time", true), theme = messageTheme();
+  const signature = JSON.stringify([state.posts, state.more, state.loaded, compact, timed, theme, editing?.id]);
   if (signature === view.signature) return;
   view.signature = signature;
   const offset = timeline.scrollHeight - timeline.scrollTop;
@@ -657,12 +739,12 @@ function renderPosts(older = false) {
     last = { author: post.author, date };
   }
   if (!nodes.length) nodes.push(empty(state.loaded ? "No messages yet. Start the conversation!" : "Loading…"));
-  posts.className = compact ? "posts compact" : "posts";
+  posts.className = `posts ${theme}${compact ? " compact" : ""}`;
   posts.replaceChildren(...nodes);
   view.older.hidden = !state.more;
   if (older) timeline.scrollTop = timeline.scrollHeight - offset;
   else if (view.pinned) toEnd();
-  else timeline.scrollTop = top;
+  else if (timeline.scrollTop !== top) timeline.scrollTop = top; // Assigning stops a glide on iOS.
   paint();
 }
 
@@ -675,15 +757,17 @@ function message(post, date, follows, timed) {
       !follows && h("div", { class: "meta" }, h("strong", {}, post.author), timed && h("time", { dateTime: post.sent }, time)),
       h("p", { class: "body" }, post.body, post.edited ? h("small", {}, " (edited)") : null)),
     h("button", { class: "hidden-action", onclick: () => messageMenu(post) }, "Message actions"));
-  onHold(node, () => messageMenu(post));
+  onHold(node, () => messageMenu(post, node));
   if (mine) node.classList.add("mine");
   return node;
 }
 
-async function messageMenu(post) {
+async function messageMenu(post, node) {
   const generation = state.generation;
   const mine = post.author === state.user;
+  node?.classList.add("held");
   const choice = await choose(post.author, [["copy", "Copy text"], ...(mine ? [["edit", "Edit message"], ["delete", "Delete message", true]] : [])]);
+  node?.classList.remove("held");
   if (!choice || !state || state.generation !== generation) return;
   if (choice === "copy") {
     navigator.clipboard?.writeText(post.body).then(() => toast("Copied"), () => toast("Could not copy that message.", true));
@@ -977,9 +1061,13 @@ function toast(text, error = false) {
 function fit() {
   if (window.visualViewport.scale !== 1) return;
   const { height, offsetTop } = window.visualViewport;
-  document.documentElement.style.setProperty("--height", height + "px");
-  document.documentElement.style.setProperty("--top", offsetTop + "px");
-  document.documentElement.classList.toggle("keyboard", window.innerHeight - height > 120);
+  const keyboard = window.innerHeight - height > 120;
+  // On the Home Screen iOS can report a height that is too short, which lifts the bottom row. 100vh is the full area.
+  const full = navigator.standalone === true && !keyboard;
+  document.documentElement.style.setProperty("--height", full ? "100vh" : height + "px");
+  document.documentElement.style.setProperty("--top", full ? "0px" : offsetTop + "px");
+  document.documentElement.classList.toggle("keyboard", keyboard);
+  document.documentElement.classList.toggle("installed", navigator.standalone === true);
 }
 visualViewport.addEventListener("resize", fit);
 visualViewport.addEventListener("scroll", fit);

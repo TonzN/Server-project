@@ -1,9 +1,9 @@
 # Server 4 data contracts
 
 For registration and login, include [data.client_version](authentication.md)
-in each credential payload. Minimum supported client version is 0.2.4. Successful `set_user` replies now carry a fresh token. See [rotation and read positions](session-and-unread.md).
+in each credential payload. Successful `set_user` replies carry a fresh token. See [rotation and read positions](session-and-unread.md).
 
-See [social actions and structured replies](phase4.md) for the new desktop client.
+See [social actions and structured replies](phase4.md) for everything the clients do after login.
 
 The examples below describe the shared envelope and legacy room operations.
 See the [system guide](../../docs/architecture.md) for the differences between
@@ -146,7 +146,22 @@ Use `social` with `op=send`, `user` and a [Signal envelope](../../docs/signal-dm
 
 Use `social` with `{"op":"history","user":"bob"}` for a friend or a channel ID in place of the user for a joined space. Global chat uses `{"op":"global_history"}` after joining global. Posts are returned in ascending message ID order within each page. See [social operations](phase4.md) and [retired keys](websocket-access.md#retired-websocket-actions).
 
-## 8. Extending data safely
+## 8. Compatibility and known issues
+
+- `social` returns structured JSON inside the shared envelope. Login, `ping` and
+  `join_group_chat` keep their older string replies.
+- Only clients that have used `social` receive its refresh events.
+- [Seven older actions](websocket-access.md#retired-websocket-actions) are retired.
+  The remaining actions keep their payloads, framing and delivery order.
+- `message_group` still works for Windows clients without `social.global_send`.
+  Phones cannot use it.
+- Global history suppresses ambiguous rows when an account is named `global`.
+  Collisions from deleted accounts cannot be told apart from group messages.
+
+[Integration tests](../../tests/test_integration.py) run the login and message
+paths against disposable PostgreSQL and real loopback WebSockets.
+
+## 9. Extending data safely
 Add a field to the appropriate internal TypedDict in `data_contracts.py`,
 initialize it in its builder, document its lifecycle, and update only the code
 that owns it. **Do not add/remove fields from client packets, persistent SQL

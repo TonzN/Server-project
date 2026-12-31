@@ -1,6 +1,6 @@
 # SuperApp system architecture
 
-This guide follows **SuperApp 0.2.4** and **Server 4** on `dev-build`. It covers what happens between opening the Windows client, joining a conversation, sending a message and signing out.
+This guide follows **SuperApp 0.6.0** and **Server 4** as they stand on `dev-build`. It covers what happens between opening the Windows client, joining a conversation, sending a message and signing out. See the [handoff](../AGENTSNOTES.md) for what is published and deployed.
 
 [Overview](#system-overview) · [Desktop](#desktop-client) · [Login](#connection-and-identity) · [Messages](#one-message-from-end-to-end) · [Data](#postgresql-model) · [Permissions](#access-rules) · [Operations](#deployment-and-recovery)
 
@@ -8,7 +8,7 @@ This guide follows **SuperApp 0.2.4** and **Server 4** on `dev-build`. It covers
 
 ![Chat, SSH administration and Windows update paths](media/architecture.svg)
 
-The three paths share infrastructure. Server 4 runs on the Ubuntu host shown in the middle row. Its database pool handles chat queries. The operator probe reads database metadata separately. The release manager runs inside the Windows control panel. The diagram below expands the desktop connection and startup dependencies.
+The figure shows three paths that share infrastructure. Server 4 runs on the Ubuntu host shown in the middle row. Its database pool handles chat queries. The operator probe reads database metadata separately. The release manager runs inside the Windows control panel. The diagram below expands the desktop connection and startup dependencies.
 
 The word *server* has two meanings in SuperApp. **Server 4** is the Python process serving all clients. **Night Hike**, the server in the [demo](../README.md), is one private community in PostgreSQL. Creating another community adds rows to the database. It needs no new machine, port or Python process.
 
@@ -34,11 +34,13 @@ A desktop client opens one WebSocket per session. Nginx terminates TLS for `wss:
 
 | Feature | What the user sees | Where the state lives |
 | --- | --- | --- |
-| Friends | Requests, online status and a private inbox | Relationships in PostgreSQL, presence in the active process |
+| Friends | Requests and online status | Relationships in PostgreSQL, presence in the active process |
 | Group chat | One invite-only conversation and a member list | A group space with one channel |
 | Community server | A rail icon, multiple text channels and membership controls | A server space with channels and per-space roles |
 | Global chat | A common conversation for connected users | Live membership in memory, messages in the original message table |
-| Settings | Compact layout and timestamps | Qt settings on the current PC |
+| Voice channels | Up to eight people, muted on join | Channel names in PostgreSQL, seats in memory, audio in LiveKit |
+| Direct messages | Encrypted between two PCs since 0.5.0 | Ciphertext in PostgreSQL, keys in a protected vault on each PC |
+| Settings | Compact layout, timestamps and audio devices | Qt settings on the current PC |
 | Updates | A choice to update, defer or exit | GitHub release metadata and a verified local cache |
 
 ## Desktop client
@@ -49,6 +51,8 @@ A desktop client opens one WebSocket per session. Nginx terminates TLS for `wss:
 - **Local state.** [state.py](../client/state.py) tracks the signed-in user, relationships, spaces, selected target and ordered message pages. Selecting another conversation increments a generation counter. An old reply carrying the previous generation cannot populate the new view. A refreshed snapshot removes a conversation if the user has lost access.
 - **Thread boundary.** [worker.py](../client/worker.py) runs an asyncio loop in a Qt worker thread. UI actions enter a queue through `call_soon_threadsafe`. Qt signals carry results back to the UI thread.
 - **Network boundary.** [transport.py](../client/transport.py) owns the socket and serializes requests. A single reader distinguishes solicited replies from unsolicited events. [contracts.py](../client/contracts.py) encodes packets, unpacks envelopes and turns structured failures into client error codes.
+
+The [iPhone and iPad web app](../ios/README.md) is a separate JavaScript client using the same WebSocket protocol. It has no DMs or voice yet. The server applies its own [limits to phones](mobile-login.md).
 
 The app keeps drafts in memory per conversation. It clears an unchanged submitted draft after acknowledgement. A draft is not an offline delivery queue. A network failure can leave the sender unsure whether a write completed. The client does not replay unconfirmed messages automatically.
 
@@ -131,7 +135,7 @@ History queries fetch up to 51 rows in descending ID order. The extra row indica
 
 | Path | Delivery and storage | Access |
 | --- | --- | --- |
-| Friend DM | `social.send` with `user` writes to `posts` even if the peer is offline | An accepted friendship is required to send and read |
+| Friend DM | `social.send` with `user` writes an encrypted envelope to `posts` even if the peer is offline | An accepted friendship is required to send and read |
 | Group or server channel | `social.send` with `channel` writes to `posts` and notifies members | Current membership in the parent space |
 | Global chat | `social.global_send` (or `message_group` from older clients) writes to `messages` before pushing to active members. A failed write returns an error and nothing is delivered. A failed push after saving still counts as sent. The desktop reads pages through `social.global_history` | An active global subscription |
 | Legacy DM | Old rows remain in storage | [Retired WebSocket actions](../server4/docs/websocket-access.md#retired-websocket-actions) are unavailable |
@@ -140,7 +144,17 @@ Global history checks for a username collision with `global` because the older r
 
 ## PostgreSQL model
 
-The [base schema](../server4/migrations/base/000_users_messages.sql) creates `users` and `messages`. [Migration 001](../server4/migrations/001_social.sql) adds the social tables and records the version in `server4_migrations`. [Migration 002](../server4/migrations/002_unread.sql) adds encrypted read positions and aggregate history cutoffs. See [read tracking, token rotation and traffic limits](../server4/docs/session-and-unread.md).
+The [base schema](../server4/migrations/base/000_users_messages.sql) creates `users` and `messages`. [Migration 001](../server4/migrations/001_social.sql) adds the social tables and records the version in `server4_migrations`. Later migrations build on it. See [read tracking, token rotation and traffic limits](../server4/docs/session-and-unread.md) for 002.
+
+| Migration | Adds |
+| --- | --- |
+| 002 | Encrypted read positions and shared history cutoffs |
+| 003 | Edited and deleted flags, and the deletion audit |
+| 004 | Account bans and the operator audit |
+| 005, 006 | Server icons and profile pictures |
+| 007 | Voice channel names |
+| 008 | Signal public bundles and sealed messages |
+| 009 | Account IDs assigned by PostgreSQL and unique usernames |
 
 ```mermaid
 erDiagram
@@ -172,6 +186,7 @@ erDiagram
 | Space member | Read the space's full history, post in its channels and leave |
 | Space admin | Also invite, revoke invitations, remove ordinary members and create channels in a server |
 | Space owner | Also promote and demote admins and remove admins. Ownership transfer and owner departure are not implemented |
+| Phone session | Friends, groups, servers, text channels and global chat. No DMs, voice or Signal operations |
 | Application admin | Global account label independent of space roles. No management privileges over WebSocket |
 | SSH operator | Deploy tested code, stop the service, change account roles, ban or unban an account, end a selected session |
 
@@ -195,7 +210,7 @@ See the [social action reference](../server4/docs/phase4.md) for the operation n
 
 **Monitoring.** `python run_server.py --logs` follows the restricted rotating event log over SSH. Start with `server_ready`, `connection_opened`, `client_update_required`, `login_denied` and `login_accepted`. An open socket alone does not indicate a successful login. Keep credentials, tokens, profile rows and conversation contents out of diagnostic reports.
 
-**Transport and privacy.** TLS protects the network connection to Nginx. The local [Signal DM preview](signal-dms.md) uses Rust and PyO3 on Windows to encrypt new private messages and edits. Migration 008 stores envelopes and public bundles. Channels, groups, global chat and legacy history remain server-readable. Use synthetic data in this shared test environment.
+**Transport and privacy.** TLS protects the network connection to Nginx. [Signal DMs](signal-dms.md) use Rust and PyO3 on Windows to encrypt new private messages and edits. The server stores envelopes and public bundles. Channels, groups, global chat and legacy history remain server-readable. Use synthetic data in this shared test environment.
 
 ## Operator workflows
 
@@ -207,6 +222,7 @@ The [control panel](../server_panel.py) checks SSH access before displaying the 
 | [Deploy](../server4/README.md#deployment-and-users) | Local snapshot, including uncommitted edits | Retest the same archive against an isolated database. Check migration IDs before stopping the service. |
 | [Back up](../tools/panel_backups.py) | PostgreSQL on Ubuntu | Confirm creation, then verify the encrypted archive. Existing archives can be checked independently. |
 | [Publish](../tools/panel_release.py) | Latest pushed commit on `dev-build` | Test and build in a temporary checkout, sign the manifest and review migration differences before publishing. |
+| [Update the panel](../tools/panel_build.py) | Saved panel files in the selected project | Test, build and start-check a new EXE, then approve the switch. The previous EXE is kept. |
 
 For example, an uncommitted change to the client can be present in a local test and absent from the published executable. Check the commit shown under Releases. The [database workflow](../tools/panel_migrations.py) offers a verified backup, pending migrations and grants with one explicit approval. Pending SQL or missing privileges stop the workflow if declined. Remaining differences between working, installed and published files require separate review. SQL commits independently of the later installation or publication decision.
 
@@ -227,7 +243,9 @@ The [desktop release guide](../client/README.md) covers the build and publishing
 | [Desktop tests](../client/test_auth.py) | Form selection, Enter, password confirmation and sidebar navigation |
 | [Panel tests](../tools/test_managers.py) and [Git tests](../tools/test_panel_git.py) | Backup and release checks, selective commits and push review against disposable remotes |
 | [Update tests](../client/test_updates.py) | Consent, manifest validation, numeric ordering, download integrity and cached launch decisions |
-| [Server tests](../tests/test_server4.py) | Dispatch, session cleanup, logging and client state |
+| [Voice tests](../client/test_voice.py) and [Signal tests](../client/test_secure_dm.py) | Audio devices, call controls, encryption and the local vault |
+| [Phone tests](../ios/test/ios.test.js) | The web app against mock sockets. Not part of GitHub Actions |
+| [Server tests](../tests/test_server4.py) | Dispatch, session cleanup, phone limits and logging |
 | [Integration tests](../tests/test_integration.py) | Disposable PostgreSQL, real loopback WebSockets, permissions, concurrent requests and the desktop transport |
 | [GitHub Actions](../.github/workflows/server4.yml) | Windows client tests and Ubuntu backend suite on pushes and pull requests targeting `dev-build` |
 

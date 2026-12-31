@@ -4,7 +4,7 @@
 
 The development VPS runs LiveKit 1.14.1 under the dedicated livekit systemd account. The templates below illustrate a separate hostname. The installed setup shares the chat hostname and certificate. Nginx forwards /rtc to 127.0.0.1:7880 while /ws stays on Server 4. The RoomService API listens on loopback. The service uses the host's public network interface directly with use_external_ip disabled. The credentials file is /etc/livekit/livekit.yaml (root and livekit only). The service reads TLS material through systemd LoadCredential. The Certbot deploy hook 50-livekit restarts LiveKit on renewal, which may interrupt calls.
 
-After verified encrypted backup, migration 007 and grants, the panel deployment workflow installed bundle e04b2283995673a1. Checked chat WSS handshake, TURN TLS certificate and received synthetic audio across two Windows SDK connections with normal ICE and forced relay. This does not establish which relay transport was selected. Real microphones, distinct networks and the packaged client remain untested.
+After verified encrypted backup, migration 007 and grants, the panel deployment workflow installed bundle e04b2283995673a1. Checked chat WSS handshake, TURN TLS certificate and received synthetic audio across two Windows SDK connections with normal ICE and forced relay. This does not establish which relay transport was selected. Real microphones, distinct networks and an audible call between two people remain untested.
 
 ## Owner rollout
 

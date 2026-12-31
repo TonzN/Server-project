@@ -76,21 +76,16 @@ på nytt med samme backupkrav. Bruk kun prosjektkode du stoler på.
 
 ## Publiser klienten
 
-**Første gang med automatisk filsjekk** må du bruke det oppdaterte panelet
-(`.\.venv\Scripts\python.exe server_panel.py` fra prosjektmappen eller et nytt panelbygg).
-Installer først oppdatert Server 4 fra **Deployment**. Ingen ny SQL-migrering kreves for filsjekken.
-Bruk gjerne en valgfri release først for å teste appen. Når du publiserer den første
-utgaven med lik **Version** og **Minimum**, krever serveren filbevis etter at panelet
-har verifisert nedlastingen og aktivert versjonen. Dette gjelder også testutgaver.
-Da mister `python -m client` tilgang til denne serveren. Bruk et isolert testmiljø for kildekodeklienten.
+**Filsjekken er på.** Fra 0.5.0 godtar serveren bare innlogging fra publiserte Windows-bygg.
+`python -m client` kommer derfor ikke inn. Bruk et isolert testmiljø for kildekodeklienten.
 Senere valgfrie oppdateringer beholder godkjente bygg fra og med minsteversjonen.
 Du kan ikke senke minsteversjonen etter aktivering. Ved feil i aktiveringen må du
 beholde paneløkten åpen og trykke **Retry minimum**. Kontroller ny innlogging med EXE-en.
 
 1. Push ønsket kode til `dev-build`. Velg prosjektmappen i **Deployment**.
    Klienten bygges fra siste pushede commit. Denne må også finnes lokalt.
-2. Under **Releases** velger du versjon (f.eks. `0.3.0`), valgfritt navn og notater.
-   **Minimum** angir eldste klient som får fortsette. Bruk samme nummer som den nye versjonen for å kreve oppdateringen. Endrer du kravet, må du bygge og signere på nytt.
+2. Under **Releases** velger du versjon (neste er `0.6.0`), valgfritt navn og notater.
+   **Minimum** angir eldste klient som får fortsette. La feltet stå tomt for å beholde dagens krav, `0.5.0`. Bruk samme nummer som den nye versjonen for å kreve oppdateringen. Da stenges eldre klienter ute. Endrer du kravet, må du bygge og signere på nytt.
    **Test release** er på som standard. Testutgaver vises også i oppdateringsdialogen.
 3. **Build & sign** tester og bygger i en midlertidig kopi. Versjonen endres bare i kopien.
    Windows-nøkkelen signerer oppdateringsfilen. **Open build** viser resultatet lokalt.
@@ -103,8 +98,7 @@ beholde paneløkten åpen og trykke **Retry minimum**. Kontroller ny innlogging 
    Publisering installerer ikke serverkode og endrer ikke Git-grenen.
 6. Panelet kontrollerer signaturen og laster ned den offentlige klienten for å sjekke filen.
    Deretter aktiverer det minsteversjonen via SSH for nye innlogginger uten omstart.
-   Ved feil kan du prøve aktiveringen på nytt i samme paneløkt. Tomt felt beholder gjeldende krav.
-   Før første bruk må du ha installert serverkoden som støtter dette, med migrering 007 og grants.
+   Ved feil kan du prøve aktiveringen på nytt i samme paneløkt.
 
 ## Oppdater serveren fra panelet
 
@@ -113,6 +107,22 @@ beholde paneløkten åpen og trykke **Retry minimum**. Kontroller ny innlogging 
 3. Kontroller resultatet. **Deploy tested build** tester den samme pakken på nytt og kontrollerer migreringene før tjenesten stoppes. Endringer etter testen krever en ny test.
 4. Bekreft frakobling av klientene. Ved oppstartsfeil forsøker panelet å gjenopprette forrige kode. Tilbakeføring av kode angrer ikke SQL som er godkjent og kjørt.
 5. Kontroller **Listening**, databaseforbindelser og innlogging i klienten.
+
+## Oppdater selve panelet
+
+Fanen **Panel** viser hvilken commit panelet er bygget fra. En prikk i fanenavnet betyr
+at prosjektmappen har annen panelkode enn den som kjører.
+
+1. Velg prosjektmappen under **Deployment** og trykk **Panel → Build newest**. Panelet
+   testes, bygges og startsjekkes fra de lagrede filene, også endringer som ikke er
+   committet. Ingenting hentes fra Git.
+2. Godkjenn byttet, eller velg **Switch & restart** senere. Panelet starter på nytt.
+   Serveren fortsetter å kjøre.
+
+Hvis bygget feiler, beholder du panelet du har. Detaljene ligger i `build.log` under
+**Open build folder**. Etter et bytte ligger forrige versjon i
+`%LOCALAPPDATA%\SuperAppOperator` som `Server 4 Control Panel.previous.exe`. Start den
+hvis det nye panelet ikke virker. Windows-klienten bygges fortsatt under **Releases**.
 
 ## Administrer kontoer
 
@@ -136,7 +146,7 @@ endringer, sjekk `git diff` før du fortsetter.
 
 | Jeg vil | Kjør i PowerShell | Hva skjer på Ubuntu? |
 | --- | --- | --- |
-| Åpne den nye klienten | `.\dist\SuperApp-0.2.4.exe` eller `.\.venv\Scripts\python.exe -m client` | Kobler til ved innlogging. Se [klientguiden](client/README.md). |
+| Åpne klienten | Start den publiserte `SuperApp-0.5.0.exe` | Kobler til ved innlogging. Klienten fra kildekode avvises. Se [klientguiden](client/README.md). |
 | Teste en liten endring raskt | `.\.venv\Scripts\python.exe tests/server4_report.py` | Ingenting. Testene som krever Ubuntu hoppes over. |
 | Teste alt, inkludert database og innlogging | `python run_server.py --test` | Tester en midlertidig kopi. Den installerte serveren kan kjøre samtidig. |
 | Sjekke SSH og installerte Python-moduler | `python run_server.py --check` | Leser installert kode. Sjekker verken nye lokale endringer, database eller om serveren kjører. |
@@ -209,9 +219,9 @@ utvikling. Se [driftsguiden](server4/docs/drift.md) for tilgang og feilsøking.
 3. Vent på **Listening** i panelet. Du kan lukke terminalen når kommandoen er ferdig.
 4. Gjenta når du vil installere nye endringer. **Start server** alene synkroniserer ikke kode.
 
-Bruk [SuperApp 0.2.4 eller nyere](client/README.md) mot
+Bruk [SuperApp 0.5.0 eller nyere](client/README.md) mot
 `wss://vps-5510.onecom-cloud.one/ws`. Du trenger ingen tunnel.
-0.2.0 kan koble til, men serveren avviser innlogging og registrering.
+Eldre klienter kan koble til, men serveren avviser innlogging og registrering.
 
 ### Følg serverloggen
 
@@ -248,14 +258,14 @@ se [innloggingsrekkefølge](server4/docs/data-flow.md#connectionlogin-sequence).
 
 ### Sjekke ID, historikk og ny innlogging
 
-Etter innlogging kan du prøve disse handlingene i klienten. Bruk øktens token
+Etter innlogging kan en testklient sende disse handlingene. Bruk øktens token
 og en egen tag per forespørsel. Eksemplene viser bare innholdet i `data`.
 
 | Handling | Data | Forventet resultat |
 | --- | --- | --- |
 | `get_id` | `[]` | Din ID med # foran |
 | `join_group_chat` | `["global"]` | `join_group_chat->success` |
-| `pull_chat_history` | `["global"]` | Meldinger i tidsrekkefølge, eventuelt en tom liste |
+| `social` | `{"op":"global_history"}` | `posts` i stigende rekkefølge og `more`, eventuelt en tom liste |
 
 Lukk klienten uten å melde deg ut av gruppen. Logg inn igjen og bli med i
 global på nytt. Du skal få samme suksessvar og kunne sende og motta meldinger.

@@ -1,62 +1,44 @@
 # Server 4 på one.com
 
-## Sosiale funksjoner 29. desember 2026
+Driftsguide for utviklingsserveren. Daglig bruk av panelet står i [arbeidsflyten](../../ARBEIDSFLYT.md).
+Hva som er installert akkurat nå, står i [AGENTSNOTES.md](../../AGENTSNOTES.md).
 
-Etter isolerte tester tok vi en privat PostgreSQL-kopi i
-`~/.local/state/server4/backups/` med `pg_dump -Fc`. Vi kontrollerte
-innholdslisten og leste arkivet med `pg_restore -f /dev/null`.
-Full tilbakelegging i en separat database gjenstår.
+## Oppsettet
 
-Skjemaeieren kjørte [001](../migrations/001_social.sql) og
-[tilgangene](../../tools/social_grants.sql) i samme transaksjon på
-`server4_dev`. Tabellen `server4_migrations` har versjon 1. Ikke kjør
-001 på nytt. For en ny, tom utviklingsdatabase opprettes først basistabellene,
-deretter migreringene i stigende rekkefølge og til sist rettighetene til
-applikasjonsrollen. Vanlig serverstart migrerer kun den isolerte testdatabasen.
+| Del | Hvor |
+| --- | --- |
+| Klientadresse | `wss://vps-5510.onecom-cloud.one/ws` |
+| TLS | Nginx med Let's Encrypt-sertifikat. Sender `/ws` til `127.0.0.1:8765` og `/rtc` til LiveKit |
+| Mobilappen | Statiske filer i `/var/www/superapp-ios/`, vist på `/app/` |
+| Server 4 | systemd-tjenesten `server4.service`, kode i `~/Server-project-dev/server4` |
+| Database | PostgreSQL `server4_dev` med rollen `server4_app` |
+| Tale | [LiveKit og TURN](../../ops/livekit/README.md) |
+| Hemmeligheter | Infisical EU, miljøet `dev` i `/` |
+| Private filer | `~/.config/server4/`: `positions.key`, `backup.key`, `voice.json`, `infisical.json`, `client-policy.json`, `mobile-policy.json` |
+| Sikkerhetskopier | `~/.local/state/server4/backups/` |
 
-Alle 53 tester besto på Ubuntu. To nye PyQt-klienter fra kildekoden prøvde
-vennskap, meldinger, kanaltilgang, invitasjoner og fjerning av medlemmer over
-ekstern WSS. De to testkontoene og tilhørende testdata ble fjernet. Ved
-tilbakerulling av kode kan gammel Server 4 kjøre med de nye tabellene urørt.
-
-## Tidligere klienttest 29. desember 2026
-
-Server 4 startet via `python run_server.py` etter 44 beståtte tester på Ubuntu.
-Fra Windows fikk vi TLS 1.3 med gyldig Let's Encrypt-sertifikat og HTTP 101
-ved oppgradering til WebSocket på `wss://vps-5510.onecom-cloud.one/ws`.
-Nginx håndterer TLS og sender trafikken videre til `127.0.0.1:8765` på Ubuntu.
-HTTP på `/` gir 301 til HTTPS. En vanlig HTTPS-forespørsel (GET) på `/` gir
-426 fordi tjenesten forventer WebSocket. Nginx ble beholdt uendret.
-
-Vi kjørte den lokale PyQt-klienten uten synlig vindu med separat konfigurasjon.
-Klienten registrerte en testkonto, ble med i global chat og sendte en melding.
-Etter brå avslutning logget en ny klientprosess inn med samme konto, viste den
-første meldingen én gang, sendte en ny melding og koblet fra kontrollert.
-Menyen bruker fortsatt `pull_all_chat_history`. Testen sendte også `get_id` og
-`pull_chat_history` via klientens forespørselskø og bekreftet ID-format og
-meldingsrekkefølge. Testkontoen og begge meldingene ble fjernet etterpå.
+HTTP på `/` gir 301 til HTTPS. En vanlig HTTPS-forespørsel på `/` gir 426 fordi
+tjenesten forventer WebSocket. Server 3 og Server 4 deler port 8765, så bare én kan kjøre.
 
 ## Hva skjer ved oppstart?
 
-`python run_server.py` tester og starter den lokale versjonen på Ubuntu.
-Den nye versjonen bruker databasen `server4_dev` med rollen `server4_app`.
-Databasen er opprettet tom fra [SQL-filen](../migrations/base/000_users_messages.sql).
-Den inneholder ingen kopier av eksisterende kontoer eller meldinger.
-Den første registrerte brukeren får rollen basic. Ingen får admin automatisk.
-Kjør bare SQL-filen ved opprettelse av en tom database.
+`python run_server.py` tester den lokale koden på Ubuntu, installerer den og starter tjenesten.
+Panelets **Deployment** gjør det samme etter bekreftelse. Vanlig serverstart endrer aldri databasen.
+Migreringer kjøres fra [panelet](../../ARBEIDSFLYT.md#databaseoppdateringer) etter en verifisert kopi.
 
-Ved bytte av JWT-nøkkel må klientene logge inn på nytt. Stopp gammel
-instans med **Stop server** i [kontrollpanelet](../README.md#windows-control-panel) før oppstart. Server 3 og Server 4 deler fortsatt port 8765.
+For en ny, tom database opprettes først [basistabellene](../migrations/base/000_users_messages.sql),
+deretter [migreringene](../migrations/) i stigende rekkefølge og til sist
+[rettighetene](../../tools/social_grants.sql). Tabellen `server4_migrations` viser hva som er kjørt.
+Ikke kjør en registrert migrering på nytt.
 
-## Status på one.com 28. desember 2026
+Nye kontoer får rollen basic. Ingen får admin automatisk.
+Ved bytte av JWT-nøkkel må klientene logge inn på nytt.
 
-Oppsettet er ferdig. Ved vanlig bruk holder det å kjøre `python run_server.py`.
-En midlertidig kopi hentet alle seks verdiene, koblet til riktig database med
-riktig rolle og validerte et nytt JWT. Overgangsfilen er fjernet. Se
-[endringsloggen](2026-12-28.md) for testene og hva som gjenstår.
+## Infisical EU
 
+Oppsettet er ferdig på one.com. Hopp over `--connect-infisical` ved vanlig bruk.
 Importidentiteten har `No Access`. Leseidentiteten har `Viewer` i hele prosjektet.
-Koden henter fra `dev` i `/`. Hold produksjonsverdier utenfor dette prosjektet.
+Hold produksjonsverdier utenfor dette prosjektet.
 Ved lesefeil må du kontrollere EU-tilkoblingen, leseidentiteten og rettighetene
 til konfigurasjonsfilen. Unngå å skrive ut filinnhold eller verdier.
 
@@ -101,7 +83,7 @@ synkroniseringsmappen. Mappen er privat (0700). Loggen roteres ved omtrent
 1 MB og beholder to tidligere filer. Se [hendelsene i arbeidsflyten](../../ARBEIDSFLYT.md).
 
 Applikasjonsloggen viser tidspunkt, nivå, modul og hendelse. Se etter
-`event=server_ready`, `event=login_denied` og `event=shutdown_requested`.
+`event=server_ready`, `event=login_denied` og `event=server_stopped`.
 Klientdata, tag, passord og rå feilmeldinger skal ikke skrives til loggen.
 
 Fra 0.2.4 avvises `kill_server` og `change_permission_level` over WebSocket, også for admin.
@@ -110,3 +92,13 @@ Gamle `users.json` ignoreres av Server 4.
 
 Historikken i Git og den stabile Ubuntu-kopien av Server 3 er ikke omskrevet.
 Gamle nøkler og databasepassord må roteres separat før produksjon.
+
+## Historikk
+
+- **28. desember 2026.** Infisical EU ble verifisert fra en midlertidig kopi. Se [loggen](2026-12-28.md).
+- **29. desember 2026.** Ekstern WSS med TLS 1.3 ble bekreftet fra Windows. En klient som ble brutt av, logget
+  inn igjen og fikk hver melding én gang. Migrering 001 ble kjørt etter en kontrollert kopi. To klienter prøvde
+  vennskap, meldinger, kanaler og invitasjoner. Testkontoene ble fjernet.
+- **30. desember 2026.** `5d611ad` ble installert med migrering 001–009 etter en verifisert, kryptert kopi.
+
+Gjenoppretting av et ekte arkiv fra `server4_dev` er ikke prøvd.

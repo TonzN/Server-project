@@ -1,11 +1,11 @@
 """Friends, requests, groups, members and settings pages."""
 from functools import partial
 
-from PyQt6.QtWidgets import QCheckBox, QPushButton
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QPushButton
 
 from client.text import ROLES
 from client.voice_settings import VoiceSettings
-from client.widgets import button, card, label, panel, scroll
+from client.widgets import MESSAGE_THEMES, button, card, label, panel, scroll
 
 
 class ListViews:
@@ -91,6 +91,14 @@ class ListViews:
             self.voice_settings.set_call(self.call)
             rows.addWidget(self.voice_settings)
             self.worker.audio("devices")
+            rows.addWidget(label("Message box theme", "section"))
+            themes = QComboBox()
+            themes.setAccessibleName("Message box theme")
+            for key, (text, _) in MESSAGE_THEMES.items():
+                themes.addItem(text, key)
+            themes.setCurrentIndex(themes.findData(self.message_theme()))
+            themes.activated.connect(lambda index: self.settings.setValue("message_theme", themes.itemData(index)))
+            rows.addWidget(themes)
             for key, text in [("compact", "Compact messages"), ("time", "Show timestamps"),
                               ("notifications", "Desktop notifications while SuperApp is in the background")]:
                 box = QCheckBox(text)

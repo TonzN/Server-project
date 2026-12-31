@@ -5,7 +5,7 @@ storage model and a [channel message trace](../../docs/architecture.md#one-messa
 
 ```mermaid
 sequenceDiagram
-    participant C as Desktop client
+    participant C as Client
     participant W as server_manager WebSocket
     participant V as datapacket_manager
     participant R as action handler
@@ -28,7 +28,8 @@ sequenceDiagram
 `client_handler` issues a generated JWT in a response with tag
 `join_protocol`. The client invokes `veus` (or `create_user`) followed by
 `set_user`. Both requests include `username`, `password` and `client_version`
-in `data`, with the issued token in the envelope. On `set_user` the dispatcher adds the
+in `data`, with the issued token in the envelope. Packaged Windows clients also
+send `build_proof`, and phones send `client_type`. On `set_user` the dispatcher adds the
 receiving WebSocket to an internal copy of the data, overriding any legacy
 `socket` value. `set_client` validates credentials, creates an in-memory session
 profile keyed by JWT `session_key`, and later the main handler stores the

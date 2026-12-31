@@ -1,10 +1,10 @@
-# SuperApp 0.2.2 operations and protocol
+# Sessions, unread state and traffic limits
 
 ## Setup
 
 Install the root requirements into the Server 4 environment. Before starting, provision exactly 32 random bytes in `~/.config/server4/positions.key` as the Ubuntu service account, mode 0600, outside the deployment tree. Keep a protected recovery copy separately from database backups. Never overwrite a deployed key. The loader checks ownership, length and mode. A different valid key makes old indexes unreachable. JWT signing still uses Infisical EU.
 
-Back up PostgreSQL, apply `002_unread.sql` after migration 001 as schema owner and run [the grants](../../tools/social_grants.sql) for the runtime role. Stop writes during migration. The two shared cutoffs start existing history as read. A rollback to the previous server can leave these additive tables in place. Retain the key. Test with `python run_server.py --test` before deployment.
+[Migration 002](../migrations/002_unread.sql) creates the tables. Its two shared cutoffs start existing history as read. Apply migrations and grants through the [panel](../README.md#migrations). Retain the key when rolling back server code.
 
 ## Session lifecycle
 

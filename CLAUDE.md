@@ -1,6 +1,6 @@
 # SuperApp handover for Claude
 
-SuperApp is a Windows chat client, a Python WebSocket service called Server 4, and a separate Windows control panel. Users have friends, DMs, private groups, servers with text and voice channels, and global chat. The owner usually writes in Norwegian. Reply in Norwegian and keep UI copy and technical documentation in English.
+SuperApp is a Windows chat client, an iPhone and iPad web app, a Python WebSocket service called Server 4, and a separate Windows control panel. Users have friends, DMs, private groups, servers with text and voice channels, and global chat. The owner usually writes in Norwegian. Reply in Norwegian and keep UI copy and technical documentation in English.
 
 ## Start every session
 
@@ -28,6 +28,7 @@ git log -3 --oneline
 | Area | Start here | Follow through |
 | --- | --- | --- |
 | Desktop UI | `client/window.py` for session and events, then `login_view.py`, `navigation_view.py`, `chat_view.py`, `voice_view.py`, `list_views.py`, `text.py`, `widgets.py`, `message_actions.py` under `client/` | `client/state.py` and `client/test_auth.py` cover navigation, settings and chat behavior |
+| iPhone and iPad | `ios/protocol.js`, `ios/state.js`, `ios/app.js` | [Mobile guide](ios/README.md), [phone sign-in](docs/mobile-login.md). New social operations stay closed to phones until added to `MOBILE_OPS` in `server4/server_manager.py` |
 | Client networking | `client/worker.py` runs asyncio, `client/transport.py` owns the single WSS reader | Keep Qt updates on the UI thread. Use the command queue and `client/contracts.py` |
 | Login and routing | `server4/server_manager.py`, `server4/config.json` | Check both async dispatch maps, packet validation and [WebSocket access](server4/docs/websocket-access.md) |
 | Friends, DMs, groups and channels | `server4/social_manager.py` handles the `social` action by `op` | [Social operations](server4/docs/phase4.md), [sessions and unread state](server4/docs/session-and-unread.md) |
@@ -35,18 +36,17 @@ git log -3 --oneline
 | Voice | `client/voice.py`, `server4/voice_manager.py` | [Self-hosted LiveKit and TURN](ops/livekit/README.md). Audio only, eight participants, muted on join |
 | PostgreSQL | `server4/database_manager.py`, `server4/migrations/`, `tools/social_grants.sql` | Check grants, migration ordering and the panel's deployment file list in `run_server.py` |
 | SSH control panel | `server_panel.py`, `tools/panel_*.py`, `server4/operator_controls.py` | [Operator workflow](ARBEIDSFLYT.md). Keep administrative controls private |
-| Updates | `client/updates.py`, `tools/build_client.py`, `tools/panel_release.py` | [Client guide](client/README.md). Updates require consent. A mandatory minimum can block login |
+| Updates | `client/updates.py`, `tools/build_client.py`, `tools/panel_release.py` | [Client guide](client/README.md). Updates require consent. A mandatory minimum blocks older clients and cannot be lowered |
 
 Follow [coding standards](server4/docs/standards.md) and [wire contracts](server4/docs/data-contracts.md). Match nearby Python with four spaces, type hints and short docstrings. Validate client data, derive identity from the authenticated socket and check resource permissions separately. A version or release-file check cannot establish that a running client is trustworthy.
 
-## Current handoff at local commit `5d611ad` plus working tree
+## Current handoff
 
-Recheck this snapshot against Git and the latest handoff. A fresh GitHub clone may lack the Signal work. It is committed locally in `5d611ad`, which was not pushed at handoff. If missing, ask for the owner's working tree before recreating them.
+[AGENTSNOTES.md](AGENTSNOTES.md) holds the version, release, deployment and migration status. Recheck it against Git and `TEAM.md`, and update it there only.
 
-- **Local preview** — [Signal DMs](docs/signal-dms.md) use Rust libsignal directly through PyO3 in [lib.rs](client/native/src/lib.rs). [secure_dm.py](client/secure_dm.py) manages Windows DPAPI-protected local state and safety numbers. One Windows profile per account. No recovery or reset. Never delete the vault to fix login.
-- **Scope** — New friend DM sends and edits require encrypted envelopes. Keep old plaintext history readable and never silently retry in plaintext. Groups, server channels, global chat and voice are outside this feature.
-- **Deployed** - The rebuilt panel and Server 4 at 5d611ad were installed on 2026-12-30 UTC. Migration 008 was present. A verified encrypted backup preceded 009 and grants. The panel confirmed 001-009 and the external WSS handshake passed. Client release and two-device validation are separate.
-- **Next validation** — Review key lifecycle, recovery, first-contact trust and upstream distribution terms. Test two packaged Windows clients on separate PCs with disposable accounts, compare safety numbers, then exercise send, edit, delete, offline delivery and reconnect. Coordinate a mandatory client update with the backend. The first mandatory release with file verification can block Python source clients.
+- **Signal DMs** — Released in 0.5.0. [The guide](docs/signal-dms.md) covers storage and limits. [secure_dm.py](client/secure_dm.py) keeps the vault under Windows DPAPI and uses libsignal through [lib.rs](client/native/src/lib.rs). One Windows profile per account. No recovery or reset. Never delete the vault to fix login.
+- **Scope** — Friend DM sends and edits require encrypted envelopes. Keep old plaintext history readable and never silently retry in plaintext. Groups, server channels, global chat and voice are outside this feature.
+- **Phones** — [Sign-in without a PC](docs/mobile-login.md) is the owner's goal. Never require the Windows app in a phone flow. The server enforces every phone limit, whatever the client shows. Opening the switches is the owner's decision.
 
 ## Local development and tests
 
@@ -67,7 +67,7 @@ rustup toolchain install 1.98.1 --profile minimal
 
 Select only affected tests with `& $python -m unittest <module.or.case> -v`. Expand coverage for shared changes. Useful targets include `client.test_auth.AuthTests.test_sidebar`, `client.test_voice`, `client.test_updates`, `tests.test_server4.DispatchAndRoomTests.test_registered_contracts`, `tools.test_panel_git` and `tools.test_managers`. Use isolated Linux/PostgreSQL fixtures for integration and panel database tests.
 
-**Commands with external effects** — `python -m client` defaults to the real WSS endpoint. `python server_panel.py` uses SSH. `python run_server.py --test` uses Ubuntu with a temporary database and loopback clients. Bare `python run_server.py` replaces remote code and starts the service. Keep these separate from local unit tests.
+**Commands with external effects** — `python -m client` defaults to the real WSS endpoint, which refuses login from source. `python server_panel.py` uses SSH. `python run_server.py --test` uses Ubuntu with a temporary database and loopback clients. Bare `python run_server.py` replaces remote code and starts the service. Keep these separate from local unit tests.
 
 ## Finish a task
 

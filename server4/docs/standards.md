@@ -4,8 +4,8 @@
 Make new code predictable without changing the externally visible protocol.
 
 1. Keep **wire fields** unchanged: `v`, `action`, `data`, `tag`, `token`.
-   Keep the response `{"data": [payload, tag]}\n`. Server 3 sometimes
-   stringifies results before wrapping them: preserve this behaviour.
+   Keep the response `{"data": [payload, tag]}\n`. Actions other than
+   `social` often stringify results before wrapping them. Preserve this behaviour.
 2. Use **snake_case** for new Python names, **PascalCase** for classes and
    **UPPER_SNAKE_CASE** for constants. Do not rename config action keys or
    persistent database columns just for style.
@@ -36,12 +36,12 @@ whole-repository style rewrite.
 
 ## Compatibility regression checklist
 
-See [tests](../../tests/test_server4.py) for current offline coverage.
-The following flows still need end-to-end verification.
+The [offline](../../tests/test_server4.py) and [integration](../../tests/test_integration.py) tests
+cover these flows. Keep them passing when changing dispatch, login or delivery.
 - Existing client connects and receives the same `join_protocol` packet.
 - Verify/register + `set_user` handshake keeps the same two-step sequence.
 - `ping` returns `pong`; timeout still follows heartbeat logic.
-- Online users, DM join/leave, DM delivery, group delivery and history retrieval
-  preserve structure and ordering.
+- Presence, DM and channel delivery, global chat and history preserve structure
+  and ordering.
 - Error responses, newline framing, tag round-tripping and byte/string sends
   remain compatible.
