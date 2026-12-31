@@ -203,6 +203,33 @@ class ManagerTests(unittest.TestCase):
             panel.deleteLater()
         app.processEvents()
 
+    def test_phone_access(self) -> None:
+        """Send phone switches only after confirmation, and never offer them on an older server."""
+        from tools.panel_admin import Users
+        app = QApplication.instance() or QApplication([])  # noqa: F841, keep a reference
+        users = Users()
+        sent = []
+        users.requested.connect(sent.append)
+        users.display([], None)
+        self.assertFalse(users.phone_login.isEnabled() or users.phone_register.isEnabled())
+        users.display([], None, dict(login=False, register=False))
+        self.assertTrue(users.phone_login.isEnabled())
+        self.assertFalse(users.phone_register.isEnabled())
+        with patch("tools.panel_admin.confirm", return_value=False):
+            users.phone_login.click()
+        self.assertEqual(sent, [])
+        with patch("tools.panel_admin.confirm", return_value=True):
+            users.phone_login.click()
+            users.display([], True, dict(login=True, register=False))
+            users.phone_register.click()
+            users.display([dict(id="1", name="ada", role="basic", banned=False, session="x", phone=True)],
+                          True, dict(login=True, register=True))
+            users.phone_login.click()
+        self.assertEqual(sent, [dict(action="mobile", login=True, register=False),
+                                dict(action="mobile", login=True, register=True),
+                                dict(action="mobile", login=False, register=False)])
+        self.assertEqual(users.tree.topLevelItem(0).text(4), "Online · Phone")
+
     def test_close_during_poll(self) -> None:
         """A hidden panel should exit after its final read-only status poll."""
         from unittest.mock import Mock

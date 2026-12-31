@@ -2,6 +2,8 @@
 
 **A Windows chat app for friends and small communities.** Send a private message, invite a few people to a group chat, or create a server with separate text channels for each topic.
 
+Open the [iPhone and iPad preview](https://vps-5510.onecom-cloud.one/app/) in Safari to try installation. Live sign-in and registration still require the Windows app. See [mobile status](ios/README.md).
+
 This repository also contains the [Python backend](server4/) and a separate [Windows control panel](#server-4-control-panel) for running the service, managing accounts and shipping updates. [Read the development log](blog/30-12-2026.md).
 
 [**Download SuperApp 0.2.4 for Windows x64**](https://github.com/TonzN/Server-project/releases/download/v0.2.4/SuperApp-0.2.4.exe) · [Release notes](https://github.com/TonzN/Server-project/releases/tag/v0.2.4) · [System architecture](docs/architecture.md) · [Report a bug](https://github.com/TonzN/Server-project/issues)

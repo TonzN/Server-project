@@ -1,10 +1,12 @@
 # SuperApp for iPhone and iPad
 
-This Safari web app is a source preview. It supports registration, login, friends, invitations, global chat, group chats and server text channels. The client uses the existing Server 4 WebSocket protocol. It prefers structured global replies when advertised by sync.
+Open [SuperApp on iPhone or iPad](https://vps-5510.onecom-cloud.one/app/) in Safari and choose **Share → Add to Home Screen**. The public preview supports installation and the welcome screen. [Phone sign-in](../docs/mobile-login.md) needs no PC. It is built locally and stays closed on the live service until the server is updated and the operator opens it.
+
+The isolated test setup supports registration, login, friends, invitations, global chat, group chats and server text channels. The client prefers structured global replies when advertised by sync.
 
 **Direct messages are disabled.** Windows clients use a device-bound Signal identity. This preview cannot enroll a second device. The UI hides DM actions and the transport rejects private message operations locally. Never fall back to sending plaintext.
 
-A server requiring a verified Windows executable will reject this preview. Keep the server policy intact. Raising the version string does not provide build verification.
+The server decides what phones may do. It refuses direct messages, voice and unknown operations even if a modified client asks for them.
 
 ## Run an isolated preview
 
@@ -18,7 +20,7 @@ Open http://127.0.0.1:8080/ for a layout preview. A static server alone cannot h
 
 ## Physical device checklist
 
-No public site or publishing workflow is included. For device testing, use an approved HTTPS test host, an isolated backend and disposable accounts. Keep the connection policy in index.html aligned with the test host.
+The public site serves static runtime assets from `/var/www/superapp-ios/` at `/app/`. Keep tests and documentation outside the web root. Use an isolated backend and disposable accounts for steps 2–4. Keep the connection policy in index.html aligned with the test host.
 
 1. Open the site in Safari, select **Share** and **Add to Home Screen**, then launch from the icon.
 2. Register two accounts. Test sign-out, login, friend requests and invitations to both kinds of spaces.
@@ -29,7 +31,7 @@ No public site or publishing workflow is included. For device testing, use an ap
 
 - **One device at a time.** The server refuses a second login for the same account. Close SuperApp on the PC first.
 - **No notifications while closed.** iOS stops the app in the background. It reconnects when you return. If the server has not noticed the drop yet, that can take about 40 seconds.
-- **Voice needs the app on screen.** Locking the phone or switching apps ends the call.
+- **No voice yet.** The server hides voice channels from phones until calls are tested on a real iPhone.
 - **Long press** a message to copy, edit or delete it. Emoji come from the iOS keyboard.
 - **The password stays in memory** for up to 24 hours so the app can reconnect by itself. It is never written to storage. The desktop client discards it after login.
 
@@ -44,7 +46,7 @@ No public site or publishing workflow is included. For device testing, use an ap
 | [app.js](app.js), [dom.js](dom.js), [images.js](images.js), [style.css](style.css) | Interface |
 | [vendor/](vendor/) | livekit-client 2.26.3 from npm, unmodified, [Apache-2.0](vendor/livekit-client.LICENSE) |
 
-`VERSION` in protocol.js is the desktop release whose protocol this client follows. The server checks it against the minimum version. Review compatibility before changing it.
+`VERSION` in protocol.js is the phone release. The server checks it against `minimum_mobile_version` in `server4/config.json`, separately from Windows.
 
 ## Test
 
@@ -54,4 +56,4 @@ node --test ios/test/ios.test.js
 
 Use Node 22.7 or newer. The unit suite uses mock WebSockets and needs no dependencies.
 
-For integration, start an empty [Server 4 integration fixture](../tests/test_integration.py) and run `node ios/test/loopback.mjs ws://127.0.0.1:PORT` with its temporary port. The script creates ada and bob, exercises friendship and chat operations and signs back in. Use a new fixture per run. Never forward that port to the live service.
+For integration, start an empty [Server 4 integration fixture](../tests/test_integration.py) and run `node ios/test/loopback.mjs ws://127.0.0.1:PORT` with its temporary port. Open both phone switches in the fixture first (`operator_controls.mobile`). The script creates ada and bob, exercises friendship and chat operations and signs back in. Use a new fixture per run. Never forward that port to the live service.

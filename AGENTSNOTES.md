@@ -1,6 +1,6 @@
 # Server 4 handoff
 
-[Safari preview](ios/README.md) lives in ios/. Run `node --test ios/test/ios.test.js`. No mobile DM support, deployment or client policy change. Keep the Windows build gate intact.
+[Safari preview](ios/README.md) is served at /app/. Run `node --test ios/test/ios.test.js`. Live minimum 0.5.0 with file checks enforced. Mobile login is blocked there. [Phone-only sign-in](docs/mobile-login.md) is built locally, not deployed. Switches are off by default. No mobile DMs or voice. Run `tests.test_server4.PhoneTests`.
 
 Default branch `dev-build`. Start with the [system guide](docs/architecture.md).
 See the [panel gallery](README.md#server-4-control-panel) and [December update](blog/30-12-2026.md). Screenshots use synthetic data.
@@ -25,7 +25,7 @@ root with `python -m client`. Views live in client/*_view.py and list_views.py, 
 Windows build: `python -m tools.build_client` writes a versioned EXE to dist/.
 Select affected desktop tests. For the right-hand member panel, start with `client.test_auth.AuthTests.test_sidebar` and `test_space_settings`.
 Minimum floor 0.2.4. Local source requires migrations 001–009 and private positions.key.
-See [WebSocket access review](server4/docs/websocket-access.md). Seven legacy actions retired. Live minimum 0.4.0 at deployment. File verification supported but not enforced yet. A mandatory release with file checks blocks source clients.
+See [WebSocket access review](server4/docs/websocket-access.md). Seven legacy actions retired. The current Windows file check blocks source clients.
 Performance step 1 is local and not deployed. No protocol or schema change. Integration suite not run yet, see [TODO](TODO.md).
 See [session and unread rules](server4/docs/session-and-unread.md). See [signed update workflow](client/README.md) before releasing.
 

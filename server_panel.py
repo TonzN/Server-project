@@ -299,7 +299,7 @@ class Panel(QWidget):
             self.deployment.tested = job.tested
             self.deployment.deploy.setEnabled(bool(job.tested))
         if job.action == 'status' and job.command and self.views.currentWidget() == self.accounts and job.report is not None:
-            self.accounts.display(job.report.get("accounts"), job.report.get("operation"))
+            self.accounts.display(job.report.get("accounts"), job.report.get("operation"), job.report.get("mobile"))
         if job.report is None:
             self.unknown()
             self.hide()

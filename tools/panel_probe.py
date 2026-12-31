@@ -141,7 +141,8 @@ def snapshot(action: str) -> dict:
                 return report
             if OPERATOR_REQUEST["action"] != "accounts":
                 report["operation"] = operator(OPERATOR_REQUEST)["ok"]
-            report["accounts"] = operator({"action": "accounts"}).get("accounts")
+            reply = operator({"action": "accounts"})
+            report["accounts"], report["mobile"] = reply.get("accounts"), reply.get("mobile")
         except (ValueError, OSError, KeyError):
             report["accounts"] = None
     return report

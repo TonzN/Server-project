@@ -139,6 +139,214 @@ class SocketAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(utils.validate_token(token))
 
 
+class PhoneTests(unittest.IsolatedAsyncioTestCase):
+    """Phone sign-in over real loopback sockets, with the database replaced by a dict."""
+
+    async def asyncSetUp(self) -> None:
+        """Open both switches and require the file proof from Windows, as on the live service."""
+        asyncio.get_running_loop().set_debug(False)  # Debug tracebacks take most of the time here.
+        self.users = {}
+        self.calls = []
+
+        async def add(row: list) -> bool:
+            """Store a synthetic account."""
+            self.users[row[0]] = dict(id=row[0], username=row[0], password=row[1], permission_level=row[2])
+            return True
+
+        async def social(data: dict, token: str) -> dict:
+            """Record what reaches the social operations."""
+            self.calls.append(data)
+            return {"ok": True, "result": {"signal_dm": 1, "unread": {"dm:x": [1, 1], "global": [1, 2]},
+                                           "spaces": [{"id": 1, "voice_channels": []}]}}
+
+        async def find(name: str) -> dict | None:
+            """Look up a synthetic account."""
+            return self.users.get(name)
+
+        import security_manager
+        self.controls = server.operator_controls
+        items = [patch.object(server, "traffic", server.Traffic()),
+                 patch.object(server.utils, "runtime_settings",
+                              return_value={"SERVER4_JWT_SECRET": secrets.token_urlsafe(48)}),
+                 patch.object(server, "db_get_user_profile", find), patch.object(server, "db_add_user_profile", add),
+                 patch.object(security_manager, "db_get_user_profile", find), patch.object(server, "social", social),
+                 patch.object(self.controls, "banned", AsyncMock(return_value=False)),
+                 patch.object(self.controls, "mobile", dict(login=True, register=True)),
+                 patch.object(self.controls, "approved_builds", {"0.5.0": "a" * 64}),
+                 patch.dict(groups._groups, {"global": groups.GroupChat("global")}, clear=True),
+                 patch.dict(db._user_profiles, clear=True), patch.dict(db._online_users, clear=True)]
+        for item in items:
+            item.start()
+            self.addCleanup(item.stop)
+        listener = await websockets.serve(server.client_handler, "127.0.0.1", 0)
+        self.addAsyncCleanup(listener.wait_closed)
+        self.addCleanup(listener.close)
+        self.url = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}"
+        self.origin = server.config["mobile_origin"]
+
+    async def connect(self, *origins: str) -> list:
+        """Open a socket with exactly the given Origin headers."""
+        ws = await websockets.connect(self.url, additional_headers=[("Origin", o) for o in origins])
+        self.addAsyncCleanup(ws.close)
+        return [ws, json.loads(await ws.recv())["data"][0]]
+
+    async def call(self, client: list, action: str, data: object) -> object:
+        """Return the tagged reply."""
+        await client[0].send(json.dumps(dict(v=1, action=action, data=data, tag="t", token=client[1])))
+        return json.loads(await asyncio.wait_for(client[0].recv(), 5))["data"][0]
+
+    @staticmethod
+    def phone(name: str = "ada", **changes) -> dict:
+        """Credentials as the phone app sends them."""
+        return dict(dict(username=name, password="fixture", client_version="0.1.0", client_type="mobile"), **changes)
+
+    async def join(self, name: str = "ada", action: str = "create_user") -> list:
+        """Finish a phone login."""
+        client = await self.connect(self.origin)
+        self.assertEqual(await self.call(client, action, self.phone(name)), "1")
+        client[1] = (await self.call(client, "set_user", self.phone(name)))["token"]
+        return client
+
+    async def test_phone_login(self) -> None:
+        """Register, renew and sign in again without any Windows file proof."""
+        client = await self.join()
+        self.assertTrue(db.get_user("ada").mobile)
+        client[1] = (await self.call(client, "renew_token", []))["token"]
+        self.assertEqual(await self.call(client, "ping", []), "pong")
+        self.assertEqual(await self.call(client, "join_group_chat", ["global"]), "join_group_chat->success")
+        snapshot = (await self.call(client, "social", {"op": "sync"}))["result"]
+        self.assertEqual(snapshot, {"unread": {"global": [1, 2]}, "spaces": [{"id": 1}]})
+        other = await self.connect(self.origin)
+        self.assertEqual(await self.call(other, "veus", self.phone(password="wrong")), "0")
+        await client[0].close()
+        for _ in range(50):
+            if not db.get_user("ada"):
+                break
+            await asyncio.sleep(0.02)
+        await self.join(action="veus")
+
+    async def test_phone_limits(self) -> None:
+        """An unofficial client gets the same limits, also after renewing its session."""
+        client = await self.join()
+        denied = [dict(op=op, user="bob", id=1, body="x", sealed="2.x") for op in sorted(server.CONVERSATION)]
+        denied += [dict(op=op, channel=1, user="bob") for op in sorted(server.CONVERSATION)]
+        denied += [dict(op=op, channel=1, space=1, name="x", user="bob") for op in
+                   ("signal_publish", "signal_bundle", "voice_join", "voice_leave", "voice_create", "future", " send ", "", None)]
+        denied += [[], "sync", None, {"op": ["sync"]}, {"op": "mark_read", "global": True, "user": "bob"}]
+        with patch.object(server.traffic, "allow", return_value=True):
+            for turn in range(2):
+                for data in denied:
+                    with self.subTest(turn=turn, data=data):
+                        self.assertEqual(await self.call(client, "social", data), {"ok": False, "error": "forbidden"})
+                for action in sorted(set(server.func_keys) - set(server.AUTH) - {"social", "ping", "join_group_chat"}):
+                    self.assertEqual(await self.call(client, action, ["global", "x"]), "forbidden")
+                self.assertEqual(await self.call(client, "join_group_chat", ["other"]), "forbidden")
+                for action in server.AUTH:
+                    self.assertEqual(await self.call(client, action, self.phone(client_type="windows")), "unauthorized")
+                self.assertEqual(self.calls, [])
+                client[1] = (await self.call(client, "renew_token", []))["token"]
+            for op in sorted(server.MOBILE_OPS):
+                self.assertTrue((await self.call(client, "social", {"op": op, "channel": 1}))["ok"])
+        self.assertEqual(len(self.calls), len(server.MOBILE_OPS))
+
+    async def test_phone_gate(self) -> None:
+        """Origin, version and both switches are checked before any password work."""
+        async def reply(action: str, data: dict, *origins: str) -> object:
+            """Use a fresh connection per attempt."""
+            return await self.call(await self.connect(*origins), action, data)
+
+        with patch.object(server.traffic, "allow", return_value=True), \
+                patch.object(server.utils, "in_hash_thread", side_effect=AssertionError):
+            for origins in ((), ("null",), (self.origin + "/",), ("https://example.org",)):
+                self.assertEqual(await reply("veus", self.phone(), *origins), "unauthorized")
+            for kind in ("Mobile", "windows", None, 1, []):
+                self.assertEqual(await reply("veus", self.phone(client_type=kind), self.origin), "unauthorized")
+            for version in ("0.0.9", "", None, 1):
+                self.assertEqual(await reply("veus", self.phone(client_version=version), self.origin), "update_required")
+            self.controls.mobile["register"] = False
+            self.assertEqual(await reply("create_user", self.phone(), self.origin), "registration_closed")
+            self.controls.mobile["login"] = False
+            for action in server.AUTH:
+                self.assertEqual(await reply(action, self.phone(), self.origin), "mobile_closed")
+        self.assertEqual(self.users, {})
+
+    async def test_phone_and_windows(self) -> None:
+        """The Windows file proof stays required, and one attempt cannot switch between the two."""
+        windows = dict(username="ada", password="fixture", client_version="0.5.0")
+        for action in ("create_user", "veus"):
+            self.assertEqual(await self.call(await self.connect(self.origin), action, windows), "build_required")
+        client = await self.connect(self.origin)
+        self.assertEqual(await self.call(client, "create_user", self.phone()), "1")
+        self.assertEqual(await self.call(client, "set_user", windows), "unauthorized")
+        for changes in (dict(client_version="0.1.1"), dict(username="bob")):
+            client = await self.connect(self.origin)
+            self.assertEqual(await self.call(client, "veus", self.phone()), "1")
+            self.assertEqual(await self.call(client, "set_user", self.phone(**changes)), "unauthorized")
+        with patch.object(self.controls, "approved_client", return_value=True), \
+                patch.object(server.traffic, "allow", return_value=True):
+            client = await self.connect(self.origin)
+            self.assertEqual(await self.call(client, "veus", windows), "1")
+            self.assertEqual(await self.call(client, "set_user", self.phone()), "unauthorized")
+            client = await self.connect()
+            self.assertEqual(await self.call(client, "veus", windows), "1")
+            client[1] = (await self.call(client, "set_user", windows))["token"]
+            self.assertIs(db.get_user("ada").mobile, False)
+            self.assertTrue((await self.call(client, "social", {"op": "send", "user": "bob"}))["ok"])
+            phone = await self.connect(self.origin)
+            self.assertEqual(await self.call(phone, "veus", self.phone()), "1")
+            self.assertEqual(await self.call(phone, "set_user", self.phone()), "False")
+
+    async def test_phone_registration(self) -> None:
+        """Three accounts per network, with reserved and misleading names refused by the server."""
+        for name in ("Global", " ada", "ada\u202e", "", "x" * 201, 5):
+            self.assertFalse(await server.create_user(dict(username=name, password="fixture"), "token"))
+        self.assertFalse(await server.create_user(dict(username="ada", password=""), "token"))
+        self.assertEqual(self.users, {})
+        for name, answer in (("a", "1"), ("b", "1"), ("c", "1"), ("d", "rate_limited")):
+            self.assertEqual(await self.call(await self.connect(self.origin), "create_user", self.phone(name)), answer)
+        self.assertNotIn("d", self.users)
+        limits = server.Traffic()
+        with patch("traffic.time.monotonic", return_value=100) as clock:
+            self.assertEqual([limits.allow("mobile_register", b"x", 3, 1 / 1200) for _ in range(4)], [True] * 3 + [False])
+            clock.return_value = 1200
+            self.assertFalse(limits.allow("mobile_register", b"x", 3, 1 / 1200))
+            clock.return_value = 1310
+            self.assertTrue(limits.allow("mobile_register", b"x", 3, 1 / 1200))
+        ws = Mock()
+        ws.request.headers.get_all.return_value = []
+        ws.remote_address = ("2001:db8::1", 1)
+        first = limits.source(ws, network=True), limits.source(ws)
+        ws.remote_address = ("2001:db8::2", 1)
+        self.assertEqual(first[0], limits.source(ws, network=True))
+        self.assertNotEqual(first[1], limits.source(ws))
+
+    async def test_phone_events(self) -> None:
+        """Activity in a private conversation is not announced to phones."""
+        import social_manager
+        phone, desktop = Mock(social_enabled=True, mobile=True), Mock(social_enabled=True, mobile=False)
+        with patch.object(social_manager, "get_user", side_effect=dict(ada=phone, bob=desktop).get), \
+                patch.object(social_manager, "push") as push:
+            social_manager.refresh(["ada", "bob"], private=True)
+            social_manager.refresh(["ada", "bob"])
+        self.assertEqual([call.args[0] for call in push.call_args_list], [[desktop], [phone, desktop]])
+
+    async def test_phone_switches(self) -> None:
+        """Both switches start off, survive a restart and leave the Windows policy alone."""
+        with tempfile.TemporaryDirectory() as folder, patch.object(self.controls, "MOBILE", Path(folder) / "mobile.json"), \
+                patch.object(self.controls, "POLICY", Path(folder) / "policy.json"):
+            self.controls.load_policy()
+            self.assertEqual(self.controls.mobile, dict(login=False, register=False))
+            self.assertTrue((await self.controls.operate(dict(action="mobile", login=True, register=False)))["ok"])
+            for bad in (dict(login=False, register=True), dict(login=1, register=False), dict(login=True)):
+                with self.assertRaises(ValueError):
+                    await self.controls.operate(dict(bad, action="mobile"))
+            self.controls.mobile = dict(login=False, register=False)
+            self.controls.load_policy()
+            self.assertEqual(self.controls.mobile, dict(login=True, register=False))
+            self.assertFalse(self.controls.POLICY.exists())
+            self.assertEqual(self.controls.approved_builds, {"0.5.0": "a" * 64})
+
+
 class EventLogTests(unittest.TestCase):
     def test_release_enforcement(self) -> None:
         """Optional releases preserve access until the first mandatory verified release."""
@@ -309,7 +517,9 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                                                            token="token"))
                 with patch.object(server, "set_client", return_value=True) as handler, \
                      patch.object(server.utils, "generate_token", return_value="fresh"):
-                    await server.client_recieve_handler(socket, asyncio.get_running_loop(), 1, Mock(check=Mock(return_value="")))
+                    await server.client_recieve_handler(socket, asyncio.get_running_loop(), 1,
+                                                        Mock(account=b"", mobile=False, admit=Mock(return_value=""),
+                                                             check=Mock(return_value="")))
                 self.assertIs(handler.await_args.args[0]["socket"], socket)
 
     async def test_failed_registration(self) -> None:

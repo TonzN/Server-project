@@ -10,6 +10,10 @@ For each login, the packaged client reads its own executable. Both sides use a s
 
 This is a compatibility barrier for unofficial ports. Anyone with the public file can reproduce the proof. It does not establish process integrity, hardware identity or a trustworthy user. Never grant privileges based on it. Keep signing private keys out of the client. For the limits of shared material in native apps see [RFC 8252 section 8.5](https://www.rfc-editor.org/rfc/rfc8252#section-8.5).
 
+## Phones
+
+A login with `client_type: "mobile"` skips the Windows file proof. It needs the exact configured Origin, its own minimum version and the operator's switch. The type is fixed when the attempt starts. After login the server allows only heartbeat, renewal, global chat and the operations in `MOBILE_OPS`, never private messages, Signal, voice or legacy actions. Any program can pose as a phone, so these limits apply regardless of what the client shows. See [phone sign-in](../../docs/mobile-login.md).
+
 ## Entry points
 
 The two async dispatch maps must agree with `function_keys`. The receiver handles renewal separately. Before dispatch, the session checks revocation, credential validity and equality, then the login phase or the established socket and deadline. Each command still needs its own resource checks. A ban blocks final account setup. Operator commands stay behind SSH.

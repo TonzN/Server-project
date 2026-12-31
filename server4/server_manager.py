@@ -35,6 +35,28 @@ ACCESS_SECONDS = 3600
 SESSION_SECONDS = 86400
 AUTH = ("veus", "create_user", "set_user")
 KEEPALIVE = ("ping", "renew_token")
+CONVERSATION = frozenset(("history", "send", "mark_read", "edit", "delete"))
+# Everything a phone may do. New operations stay closed until reviewed for phones.
+MOBILE_OPS = CONVERSATION | {
+    "sync", "global_history", "global_send", "request", "accept", "reject", "cancel", "unfriend",
+    "create", "join", "decline", "leave", "invite", "revoke", "remove", "promote", "demote",
+    "rename_space", "channel", "rename_channel", "set_icon", "get_icon", "set_avatar", "get_avatars"}
+
+
+def mobile_allowed(action: str, data: object) -> bool:
+    """Decide what a phone session may do. Friends only talk in private on Windows."""
+    if action == "social":
+        op = data.get("op") if isinstance(data, dict) else None
+        return isinstance(op, str) and op in MOBILE_OPS and not (op in CONVERSATION and "user" in data)
+    return action in KEEPALIVE or (action == "join_group_chat" and data == ["global"])
+
+
+def mobile_snapshot(snapshot: dict) -> None:
+    """Leave out what phones cannot open: private message counts, Signal and voice channels."""
+    snapshot.pop("signal_dm", None)
+    snapshot["unread"] = {k: v for k, v in snapshot["unread"].items() if not k.startswith("dm:")}
+    for space in snapshot["spaces"]:
+        space.pop("voice_channels", None)
 
 
 @dataclass
@@ -45,6 +67,30 @@ class Session:
     verified: str = ""
     account: bytes = b""
     deadline: int = 0
+    mobile: bool = False
+    version: str = ""
+
+    def admit(self, ws: object, action: str, data: object) -> str:
+        """Fix the client type when a login attempt starts. Phones are never proof of an official app."""
+        mobile = isinstance(data, dict) and "client_type" in data
+        if mobile:
+            if (data["client_type"] != "mobile"
+                    or ws.request.headers.get_all("Origin") != [config["mobile_origin"]]):
+                return "unauthorized"
+            if not supported_client(data, config["minimum_mobile_version"]):
+                return "update_required"
+            if not operator_controls.mobile["login"]:
+                return "mobile_closed"
+            if action == "create_user" and not operator_controls.mobile["register"]:
+                return "registration_closed"
+        elif not supported_client(data):
+            return "update_required"
+        version = data["client_version"] if mobile else ""
+        if action == "set_user":
+            return "" if (mobile, version) == (self.mobile, self.version) else "unauthorized"
+        self.verified = ""
+        self.mobile, self.version = mobile, version
+        return ""
 
     def check(self, ws: object, action: str, token: str, data: object) -> str:
         """Reject stale, cross-socket and out-of-order requests before dispatch."""
@@ -161,13 +207,13 @@ async def dispatch_action(action: str, data: Any, token: str | None) -> str | di
     return result if action == "social" else str(result)
 
 
-def supported_client(data: object) -> bool:
-    """Check the declared desktop release independently of protocol version v."""
+def supported_client(data: object, minimum: str = "") -> bool:
+    """Check the declared release independently of protocol version v. Defaults to the desktop minimum."""
     version = data.get("client_version") if isinstance(data, dict) else None
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", version):
         return False
-    minimum = operator_controls.release_number(operator_controls.active_minimum)
-    return tuple(map(int, version.split("."))) >= minimum
+    floor = operator_controls.release_number(minimum or operator_controls.active_minimum)
+    return tuple(map(int, version.split("."))) >= floor
 
 
 async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session):
@@ -203,9 +249,9 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
         if packet:
             function = packet.action
             msg = packet.data
-            if function in ("create_user", "veus", "set_user") and not supported_client(msg):
-                logger.info("event=client_update_required ref=%s", websocket.trace)
-                await websocket.send(build_response("update_required", packet.tag).encode())
+            if function in AUTH and not guard.account and (denied := guard.admit(websocket, function, msg)):
+                logger.info("event=client_%s ref=%s", denied, websocket.trace)
+                await websocket.send(build_response(denied, packet.tag).encode())
                 return False
             if function == "set_user" and isinstance(msg, dict):
                 # Only the receiving connection can supply the session socket.
@@ -215,7 +261,13 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
             tag = packet.tag
             token = packet.token
             error = guard.check(websocket, function, token, msg)
-            if not error and function in AUTH and not operator_controls.approved_client(msg, guard.token, function):
+            if not error and guard.mobile:
+                if guard.account and not mobile_allowed(function, msg):
+                    error = "forbidden"
+                elif (function == "create_user" and not traffic.allow(
+                        "mobile_register", traffic.source(websocket, network=True), 3, 1 / 1200)):
+                    error = "rate_limited"
+            elif not error and function in AUTH and not operator_controls.approved_client(msg, guard.token, function):
                 guard.verified = ""
                 error = "build_required"
             if error:
@@ -246,6 +298,8 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
                         response = {"ok": False, "error": "unauthorized"}
                     else:
                         response = await dispatch_action(function, msg, token)
+                        if guard.mobile and msg["op"] == "sync" and response["ok"]:
+                            mobile_snapshot(response["result"])
                 else:
                     response = await dispatch_action(function, msg, token)
 
@@ -267,6 +321,7 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
                 guard.account = traffic.key(packet.data["username"])
                 guard.deadline = int(time.time()) + SESSION_SECONDS
                 guard.token = token
+                websocket.mobile = guard.mobile
                 response = {"token": token, "expires_in": min(ACCESS_SECONDS, SESSION_SECONDS),
                             "final": SESSION_SECONDS <= ACCESS_SECONDS}
             response = build_response(response, tag)
@@ -325,6 +380,11 @@ async def create_user(user_data, token): #userdata must be sent from the client 
     """Creates a new user in the database if the user does not already exist."""
     username = user_data["username"]
     password = user_data["password"]
+    if (not isinstance(username, str) or username != username.strip() or not username.isprintable()
+            or not 0 < len(username) <= 200 or username.casefold() == "global"
+            or not isinstance(password, str) or not password):
+        logger.info("event=registration_denied")
+        return False  # The clients check this too, but an unofficial one may not.
     hashed_password = await utils.in_hash_thread(utils.hash_password, password)
     if utils.validate_token(token):
         user = await db_get_user_profile(username)

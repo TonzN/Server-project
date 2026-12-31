@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { Session, VERSION, result, unpack } from "../protocol.js";
 import { State } from "../state.js";
+import { Call } from "../voice.js";
 
 const bytes = (data, tag) => new TextEncoder().encode(JSON.stringify({ data: [data, tag] }) + "\n").buffer;
 const snapshot = { links: [], invites: [], spaces: [], unread: {}, avatars: {} };
@@ -46,6 +47,42 @@ async function open(register = false) {
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+test("pushes during initial sync wait until the session is ready", async () => {
+  serve({ social: () => {
+    for (const tag of ["social_event", "chat"]) {
+      sockets[0].onmessage({ data: bytes({ event: "changed" }, tag) });
+    }
+    return { ok: true, result: snapshot };
+  } });
+  const { events, session } = await open();
+  assert.deepEqual(events.map(([name]) => name), ["ready", "social_event"]);
+  session.close();
+});
+
+test("deafen cancels an unmute waiting for microphone permission", async () => {
+  const calls = [];
+  let grant;
+  const localParticipant = { setMicrophoneEnabled: async enabled => {
+    calls.push(enabled);
+    if (enabled && !grant) await new Promise(resolve => { grant = resolve; });
+  } };
+  globalThis.document = { createElement: () => ({}), body: { append() {} } };
+  const call = new Call(() => {}, () => {});
+  delete globalThis.document;
+  Object.assign(call, { connected: true, muted: true, deaf: false,
+    room: { localParticipant, remoteParticipants: new Map() } });
+  const pending = call.toggleMic();
+  await call.toggleDeafen();
+  grant();
+  await pending;
+  assert.deepEqual(calls, [true, false]);
+  assert.ok(call.muted && call.deaf);
+  await call.toggleDeafen();
+  await call.toggleMic();
+  await call.toggleDeafen();
+  assert.ok(call.deaf && call.muted);
+});
+
 beforeEach(() => serve());
 afterEach(() => (globalThis.WebSocket = original));
 
@@ -53,7 +90,7 @@ test("logs in in the server's order and switches to the session token", async ()
   const { session, events, sent } = await open();
   assert.deepEqual(sent.map((p) => p.action), ["veus", "set_user", "join_group_chat", "social"]);
   assert.deepEqual(sent.map((p) => p.token), ["bootstrap", "bootstrap", "session", "session"]);
-  assert.deepEqual(sent[0].data, { username: "Maya", password: "pw", client_version: VERSION });
+  assert.deepEqual(sent[0].data, { username: "Maya", password: "pw", client_version: VERSION, client_type: "mobile" });
   assert.equal(events[0][0], "ready");
   session.close();
 });
@@ -63,6 +100,8 @@ for (const [name, replies, register, code] of [
   ["desktop verification required", { veus: "build_required" }, false, "build_required"],
   ["duplicate login", { set_user: "False" }, false, "in_use"], ["banned", { set_user: "banned" }, false, "banned"],
   ["old version", { veus: "update_required" }, false, "update_required"], ["throttled", { veus: "rate_limited" }, false, "rate_limited"],
+  ["phones closed", { veus: "mobile_closed" }, false, "mobile_closed"],
+  ["registration closed", { create_user: "registration_closed" }, true, "registration_closed"],
 ]) {
   test("reports " + name, async () => {
     serve(replies);

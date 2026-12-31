@@ -14,6 +14,9 @@ with `minimum_client_version` in config.json as a floor. The transport field `v`
 check. A custom client can declare another version, so authentication and
 authorization must still be enforced independently.
 
+Phones also send `client_type: "mobile"` in all three and use `minimum_mobile_version`.
+They can receive `mobile_closed` and `registration_closed`. See [phone sign-in](../../docs/mobile-login.md).
+
 ```python
 from auth_context import authenticated, UserContext
 

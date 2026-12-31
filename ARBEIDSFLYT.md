@@ -118,6 +118,8 @@ beholde paneløkten åpen og trykke **Retry minimum**. Kontroller ny innlogging 
 
 Velg **Users**, søk etter brukernavn eller ID og velg en konto. **Set admin** og **Set basic** endrer kontorollen. De gir ingen SSH-tilgang. **End session** avslutter bare valgt økt. **Ban** avslutter aktiv økt og blokkerer innlogging til du velger **Unban**.
 
+Nederst åpner og stenger du mobil med **Open phone sign-in** og **Open phone registration**. Begge er av til du slår dem på. Å stenge innlogging stenger også registrering, men mobiler som allerede er logget inn, må avsluttes med **End session**. De står som **Online · Phone** i listen.
+
 ## Utvikling
 
 Åpne PowerShell i prosjektmappen på Windows. På denne PC-en kan du bruke

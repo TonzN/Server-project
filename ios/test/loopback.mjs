@@ -5,6 +5,13 @@ import { Session } from "../protocol.js";
 
 const url = process.argv[2];
 assert.match(url || "", /^ws:\/\/127\.0\.0\.1:\d+$/);
+// Browsers add this header themselves. The server only accepts phones from its mobile_origin.
+const Socket = globalThis.WebSocket;
+globalThis.WebSocket = class extends Socket {
+  constructor(target) {
+    super(target, { headers: { Origin: "https://vps-5510.onecom-cloud.one" } });
+  }
+};
 const password = randomUUID();
 const sessions = [];
 

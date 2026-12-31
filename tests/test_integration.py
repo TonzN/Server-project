@@ -596,6 +596,42 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await connect(False)
             self.assertEqual(events, ["ready", "ready"])
 
+    async def test_phone_database(self) -> None:
+        """Two phone-only accounts use channels, while a private message to a phone is refused."""
+        async def phone(name: str) -> tuple:
+            """Register and sign in from the approved origin."""
+            ws = await websockets.connect(self.url, origin=server.config["mobile_origin"])
+            self.addAsyncCleanup(ws.close)
+            client = ws, json.loads(await asyncio.wait_for(ws.recv(), 5))["data"][0]
+            data = dict(username=name, password="fixture-only", client_type="mobile",
+                        client_version=server.config["minimum_mobile_version"])
+            for action in ("create_user", "set_user"):
+                await ws.send(json.dumps(dict(v=1, action=action, data=data, tag="test", token=client[1])))
+                reply = json.loads(await asyncio.wait_for(ws.recv(), 5))["data"][0]
+            return ws, reply["token"]
+
+        with patch.object(server.operator_controls, "approved_builds", {"9.9.9": "a" * 64}), \
+                patch.object(server.operator_controls, "mobile", dict(login=True, register=True)):
+            ada, bob = await phone("ada"), await phone("bob")
+        await self.social(ada, "request", user="bob")
+        await self.social(bob, "accept", user="ada")
+        await self.social(ada, "create", kind="server", name="fixture")
+        space = (await self.social(ada, "sync"))["spaces"][0]
+        self.assertNotIn("voice_channels", space)
+        await self.social(ada, "invite", space=space["id"], user="bob")
+        await self.social(bob, "join", space=space["id"])
+        channel = space["channels"][0]["id"]
+        mid = (await self.social(bob, "send", channel=channel, body="fixture"))["id"]
+        self.assertEqual((await self.social(ada, "history", channel=channel))["posts"][0]["id"], mid)
+        for op in sorted(server.CONVERSATION):
+            await self.social(ada, op, "forbidden", user="bob", id=mid, body="fixture")
+        carl = await self.register("carl")
+        await self.social(carl, "history", "forbidden", channel=channel)
+        await self.social(carl, "request", user="ada")
+        await self.social(ada, "accept", user="carl")
+        await self.social(carl, "send", "device_missing", user="ada", sealed="2." + base64.b64encode(b"x" * 32).decode())
+        self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM posts WHERE peer IS NOT NULL"), 0)
+
     async def test_older_server(self) -> None:
         """The desktop falls back to the string reply when structured sending is not announced."""
         import social_manager
@@ -959,7 +995,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         async with control_socket(path):
             self.assertEqual((path / "operator.sock").stat().st_mode & 0o777, 0o600)
             row = (await call("accounts"))["accounts"][0]
-            self.assertEqual(set(row), {"id", "name", "role", "banned", "session"})
+            self.assertEqual(set(row), {"id", "name", "role", "banned", "session", "phone"})
             uid = row["id"]
             self.assertFalse((await call("role", id=uid, role="owner", previous="basic"))["ok"])
             self.assertTrue((await call("role", id=uid, role="admin", previous="basic"))["ok"])

@@ -51,7 +51,51 @@ class Users(QWidget):
             btn.clicked.connect(lambda _, action=key: self.choose(action))
             row.addWidget(btn)
         layout.addLayout(row)
+        self.mobile = None
+        phones = QHBoxLayout()
+        self.phone_note = QLabel()
+        self.phone_note.setWordWrap(True)
+        phones.addWidget(self.phone_note, 1)
+        self.phone_login = QPushButton()
+        self.phone_register = QPushButton()
+        self.phone_login.clicked.connect(lambda: self.switch("login"))
+        self.phone_register.clicked.connect(lambda: self.switch("register"))
+        phones.addWidget(self.phone_login)
+        phones.addWidget(self.phone_register)
+        layout.addLayout(phones)
         self.selection()
+        self.display_phones(None)
+
+    def display_phones(self, mobile: dict | None) -> None:
+        """Show the server's own switches. Unknown means the installed server lacks them or is stopped."""
+        self.mobile = mobile
+        login, register = (mobile or {}).get("login"), (mobile or {}).get("register")
+        self.phone_login.setText("Close phone sign-in" if login else "Open phone sign-in")
+        self.phone_register.setText("Close phone registration" if register else "Open phone registration")
+        self.phone_login.setEnabled(mobile is not None)
+        self.phone_register.setEnabled(bool(login))
+        if mobile is None:
+            self.phone_note.setText("Phone access: unavailable on this server.")
+        else:
+            self.phone_note.setText(f"Phone access:   sign-in {'open' if login else 'closed'}   ·   "
+                                    f"registration {'open' if register else 'closed'}")
+
+    def switch(self, key: str) -> None:
+        """Closing sign-in also closes registration. Active phone sessions end one by one above."""
+        if not self.mobile:
+            return
+        value = not self.mobile[key]
+        command = dict(self.mobile, action="mobile", **{key: value})
+        if key == "login":
+            command["register"] = False
+            question = ("Let accounts sign in from the phone app? The server cannot prove that a phone client is official."
+                        if value else "Refuse new phone sign-ins and registrations? Phones already signed in stay "
+                        "connected until they disconnect. Select them above to end their sessions.")
+        else:
+            question = ("Let anyone create an account from the phone app? Each network gets three attempts, "
+                        "then one every 20 minutes." if value else "Stop creating accounts from the phone app?")
+        if confirm(self, "Confirm phone access", question):
+            self.requested.emit(command)
 
     def selected(self) -> dict:
         """Return a snapshot of the selected account only if still visible."""
@@ -67,8 +111,9 @@ class Users(QWidget):
         self.role.setText(("Set basic" if row.get("role") == "admin" else "Set admin") if row else "Change role")
         self.ban.setText("Unban" if row.get("banned") else "Ban")
 
-    def display(self, rows: list | None, result: bool | None) -> None:
+    def display(self, rows: list | None, result: bool | None, mobile: dict | None = None) -> None:
         """Preserve selection by account ID. Never target a reused row number."""
+        self.display_phones(mobile)
         selected = self.selected().get("id")
         bar = self.tree.verticalScrollBar()
         offset = bar.value()
@@ -76,7 +121,7 @@ class Users(QWidget):
         for row in rows or []:
             item = QTreeWidgetItem(self.tree, [row["name"], row["id"], row["role"],
                                               "Banned" if row["banned"] else "Allowed",
-                                              "Online" if row["session"] else "Offline"])
+                                              ("Online · Phone" if row.get("phone") else "Online") if row["session"] else "Offline"])
             item.setData(0, Qt.ItemDataRole.UserRole, row)
             if selected == row["id"]:
                 self.tree.setCurrentItem(item)

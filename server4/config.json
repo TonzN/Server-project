@@ -2,6 +2,8 @@
     "HOST": "127.0.0.1",
     "PORT": 8765,
     "minimum_client_version": "0.2.4",
+    "minimum_mobile_version": "0.1.0",
+    "mobile_origin": "https://vps-5510.onecom-cloud.one",
     "run_server": true,
     "user_capacity": 100,
     "client_cmds": {

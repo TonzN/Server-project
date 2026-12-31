@@ -1,7 +1,7 @@
 """Process-local, bounded admission control and pushes for the single WebSocket server."""
 from collections.abc import Iterable
 import hmac
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 import logging
 import secrets
 import time
@@ -41,8 +41,11 @@ class Traffic:
         """Pseudonymize a network address or account for short-lived counters."""
         return hmac.digest(self.secret, value.encode(), "sha256")
 
-    def source(self, ws: object) -> bytes:
-        """Trust only the overwritten header from the local reverse proxy."""
+    def source(self, ws: object, network: bool = False) -> bytes:
+        """Trust only the overwritten header from the local reverse proxy.
+
+        One IPv6 subscriber controls a whole /64, so network groups those addresses.
+        """
         peer = ip_address(ws.remote_address[0])
         if peer.is_loopback:
             headers = ws.request.headers.get_all("X-Real-IP")
@@ -51,20 +54,23 @@ class Traffic:
                     peer = ip_address(headers[0])
                 except ValueError:
                     pass
-        return self.key(str(getattr(peer, "ipv4_mapped", None) or peer))
+        peer = getattr(peer, "ipv4_mapped", None) or peer
+        if network and peer.version == 6:
+            peer = ip_network((peer, 64), strict=False)
+        return self.key(str(peer))
 
     def allow(self, kind: str, key: bytes, burst: int, rate: float) -> bool:
-        """Spend one token, refilling by elapsed monotonic seconds."""
+        """Spend one token, refilling by elapsed monotonic seconds. Keep slow buckets until full."""
         now = time.monotonic()
         if now >= self.sweep:
-            self.buckets = {k: v for k, v in self.buckets.items() if now - v[1] < 300}
+            self.buckets = {k: v for k, v in self.buckets.items() if now - v[1] < v[2]}
             self.sweep = now + 30
         index = kind, key
         if index not in self.buckets and len(self.buckets) >= 50000:
             return False
-        left, last = self.buckets.get(index, (burst, now))
+        left, last = self.buckets.get(index, (burst, now))[:2]
         left = min(burst, left + (now - last) * rate)
-        self.buckets[index] = (max(0, left - 1) if left >= 1 else left, now)
+        self.buckets[index] = (max(0, left - 1) if left >= 1 else left, now, max(300, burst / rate))
         return left >= 1
 
     def enter(self, ip: bytes) -> bool:

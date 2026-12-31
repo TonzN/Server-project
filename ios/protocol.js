@@ -1,8 +1,8 @@
 // Wire format and single-socket transport for Server 4. No DOM access.
 // Mirrors client/contracts.py and client/transport.py.
 
-// Desktop release whose protocol this client implements. Sent as client_version.
-export const VERSION = "0.4.0";
+// Phone release. The server checks it against minimum_mobile_version, not the Windows minimum.
+export const VERSION = "0.1.0";
 
 const REPLY_MS = 8000;
 const PING_MS = 8000;
@@ -55,7 +55,7 @@ export class Session {
   async open(user, password, register = false) {
     try {
       await this.#connect();
-      const credentials = { username: user, password, client_version: VERSION };
+      const credentials = { username: user, password, client_version: VERSION, client_type: "mobile" };
       if ((await this.#call(register ? "create_user" : "veus", credentials)) !== "1") {
         throw new ClientError(register ? "registration" : "login");
       }
@@ -73,6 +73,7 @@ export class Session {
       if (this.ended) return;
       this.timer = setInterval(() => this.#beat(), PING_MS);
       this.emit("ready", snapshot);
+      if (this.refreshAfterLogin) this.emit("social_event", { event: "refresh" });
     } catch (error) {
       this.#fail(error);
     }
@@ -146,13 +147,17 @@ export class Session {
   #receive(value, tag) {
     if (this.greet) return this.greet(value, tag);
     if (tag === "social_event" || tag === "chat") {
+      if (!this.timer) {
+        this.refreshAfterLogin = true;
+        return;
+      }
       return this.emit(tag, tag === "social_event" && isObject(value) ? value : {});
     }
     const pending = this.pending;
     if (!pending || pending.tag !== tag) throw new ClientError("protocol");
     this.pending = null;
     clearTimeout(pending.timer);
-    if (["build_required", "update_required", "rate_limited", "unauthorized"].includes(value)) {
+    if (["build_required", "update_required", "rate_limited", "unauthorized", "mobile_closed", "registration_closed"].includes(value)) {
       pending.reject(new ClientError(value));
     } else {
       pending.resolve(value);

@@ -2,6 +2,12 @@
 
 ## Next development tasks
 
+- [x] Integrate the Safari PWA and test friends, global chat, groups and channels against isolated Server 4.
+- [x] Publish the static Safari preview at /app/ and verify the WebSocket greeting after the Nginx reload.
+- [x] Build [phone-only sign-in and registration](docs/mobile-login.md) locally, with server-side limits and panel switches off by default.
+- [ ] Run the PostgreSQL suite (`phone_database`), deploy the server and panel, then publish ios/ at /app/. Open sign-in first, registration later.
+- [ ] Test [the mobile preview](ios/README.md) on physical iPhone and iPad over HTTPS. Keep DMs disabled until encrypted multi-device support is approved.
+
 - [x] Local [Signal DM preview](docs/signal-dms.md) with Rust/PyO3, protected Windows storage and safety numbers.
 - [ ] Before client distribution, review licensing, prekey rotation, one-time prekeys, recovery and security. Test packaged clients on two PCs.
 
@@ -61,6 +67,9 @@
 - [x] Test group-to-DM transitions, history ordering and send failures.
 - [x] Store global messages before delivery and report database failures to the sender.
 - [x] Push without waiting for slow clients.
+- [x] Performance step 1, local only. Removed the fixed pause between requests, moved Argon2 to threads, separated the keepalive limit, reduced client requests and reused message cards.
+- [ ] Run the integration suite on Ubuntu, then deploy the server and publish a client with performance step 1.
+- [ ] Load test 10, 50 and 100 clients against an isolated PostgreSQL, with EXPLAIN for unread, history and sync.
 - [x] Assign account IDs and enforce unique usernames in PostgreSQL (migration 009 applied after verified backup). Rebuilt the panel and deployed 5d611ad with migrations 001-009 and grants verified.
 - [x] Return structured replies for global sending. Login, join and ping keep their string replies.
 - [ ] Remove message_group once the minimum client version supports global_send.

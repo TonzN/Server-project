@@ -19,10 +19,12 @@ from loads import config, private_file
 logger = logging.getLogger(__name__)
 account_lock = asyncio.Lock()
 POLICY = Path.home() / ".config/server4/client-policy.json"
+MOBILE = Path.home() / ".config/server4/mobile-policy.json"
 FLOOR = config["minimum_client_version"]
 published = "0.0.0"
 active_minimum = FLOOR
 approved_builds: dict[str, str] = {}
+mobile = dict(login=False, register=False)
 
 
 def release_number(value: str) -> tuple:
@@ -33,8 +35,9 @@ def release_number(value: str) -> tuple:
 
 
 def load_policy() -> None:
-    """Recover the last activated release across code deployments."""
-    global published, active_minimum, approved_builds
+    """Recover the last activated release and the phone switches across code deployments."""
+    global published, active_minimum, approved_builds, mobile
+    mobile = mobile_switches(private_file(MOBILE)) if MOBILE.exists() else dict(login=False, register=False)
     if POLICY.exists():
         saved = private_file(POLICY)
         if release_number(saved["minimum"]) > release_number(saved["release"]):
@@ -47,6 +50,23 @@ def load_policy() -> None:
         approved_builds = builds
         published = saved["release"]
         active_minimum = max(FLOOR, saved["minimum"], key=release_number)
+
+
+def mobile_switches(data: dict) -> dict:
+    """Registration on a phone also signs in, so it requires phone sign-in."""
+    login, register = data.get("login"), data.get("register")
+    if type(login) is not bool or type(register) is not bool or (register and not login):
+        raise ValueError("Invalid phone policy")
+    return dict(login=login, register=register)
+
+
+def save_private(path: Path, value: dict) -> None:
+    """Replace a policy file atomically, readable only by the service account."""
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as file:
+        json.dump(value, file)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(file.name, path)
 
 
 def valid_mark(value: object) -> bool:
@@ -83,11 +103,7 @@ def client_policy(data: dict) -> dict:
         builds = {v: m for v, m in approved_builds.items() if release_number(v) >= release_number(minimum)}
         if approved_builds or minimum == release:
             builds[release] = mark
-        with tempfile.NamedTemporaryFile(mode="w", dir=POLICY.parent, delete=False) as file:
-            json.dump(dict(minimum=minimum, release=release, builds=builds), file)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(file.name, POLICY)
+        save_private(POLICY, dict(minimum=minimum, release=release, builds=builds))
         published = release
         active_minimum = minimum
         approved_builds = builds
@@ -133,17 +149,24 @@ async def accounts() -> list:
     for uid, name, role in rows:
         ws = session(name, uid)
         result.append(dict(id=uid, name=name, role=role, banned=index(uid) in bans,
-                           session=ws.trace if ws else ""))
+                           session=ws.trace if ws else "", phone=getattr(ws, "mobile", False)))
     return result
 
 
 async def operate(data: dict) -> dict:
     """Apply a confirmed operation once. Reject stale session or role selections."""
+    global mobile
     action, uid = data.get("action"), data.get("id")
     if action in ("client_policy", "activate_minimum"):
         return client_policy(data)
     if action == "accounts":
-        return {"ok": True, "accounts": await accounts()}
+        return {"ok": True, "accounts": await accounts(), "mobile": mobile}
+    if action == "mobile":
+        switches = mobile_switches(data)
+        save_private(MOBILE, switches)
+        mobile = switches
+        logger.info("event=phone_policy_changed")
+        return {"ok": True}
     if action not in ("role", "ban", "unban", "disconnect") or not isinstance(uid, str):
         return {"ok": False}
     close = None

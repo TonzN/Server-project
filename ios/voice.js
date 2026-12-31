@@ -75,24 +75,47 @@ export class Call {
   }
 
   async toggleMic() {
-    if (!this.connected || this.deaf) return;
+    if (!this.connected || (this.deaf && this.muted) || this.pendingMic) return;
+    const room = this.room;
+    this.pendingMic = room;
     const next = this.muted;
     try {
-      await this.room.localParticipant.setMicrophoneEnabled(next);
-      this.muted = !next;
+      await room.localParticipant.setMicrophoneEnabled(next);
+      if (next && (this.room !== room || this.deaf || this.cancelMic)) {
+        await this.stopMic(room);
+      } else if (this.room === room) this.muted = !next;
+      if (this.room !== room) return;
       this.#snapshot();
     } catch (error) {
+      if (this.room !== room) return;
+      if (!next) return this.hangUp(true);
       // A refused permission prompt leaves the call listening, not disconnected.
       this.emit("voice_mic", { denied: error?.name === "NotAllowedError" });
+    } finally {
+      if (this.pendingMic === room) {
+        this.pendingMic = null;
+        this.cancelMic = false;
+      }
+    }
+  }
+
+  async stopMic(room) {
+    try {
+      await room.localParticipant.setMicrophoneEnabled(false);
+    } catch {
+      if (this.room === room) this.hangUp(true);
+      else await room.disconnect().catch(() => {});
     }
   }
 
   async toggleDeafen() {
     if (!this.connected) return;
+    const room = this.room;
     this.deaf = !this.deaf;
-    if (this.deaf && !this.muted) {
-      this.muted = true;
-      await this.room.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+    if (this.deaf && this.pendingMic) this.cancelMic = true;
+    if (this.deaf && !this.muted && !this.pendingMic) {
+      await this.toggleMic();
+      if (this.room !== room) return;
     }
     for (const person of this.room.remoteParticipants.values()) {
       for (const publication of person.trackPublications.values()) publication.setSubscribed(!this.deaf);
@@ -109,6 +132,8 @@ export class Call {
     const room = this.room;
     if (!room) return;
     this.room = null;
+    this.pendingMic = null;
+    this.cancelMic = false;
     this.connected = false;
     this.lock?.release().catch(() => {});
     this.lock = null;
@@ -120,10 +145,13 @@ export class Call {
 
   // Locking the phone ends the call, so keep the screen on where iOS allows it.
   async #awake() {
+    const room = this.room;
     try {
-      this.lock = await navigator.wakeLock?.request("screen");
+      const lock = await navigator.wakeLock?.request("screen");
+      if (room !== this.room) await lock?.release();
+      else this.lock = lock;
     } catch {
-      this.lock = null;
+      if (room === this.room) this.lock = null;
     }
   }
 

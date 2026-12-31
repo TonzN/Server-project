@@ -7,8 +7,10 @@ import { State } from "./state.js";
 import { Call, loadSdk } from "./voice.js";
 
 const ERRORS = {
-  build_required: "This server requires a verified desktop build. Sign in with the official Windows app.",
-  dm_unavailable: "Encrypted direct messages are only available on Windows.",
+  build_required: "This server does not accept phones yet. Try again later.",
+  mobile_closed: "Sign-in on phones is not open yet. Try again later.",
+  registration_closed: "New accounts cannot be created on phones right now. You can still log in.",
+  dm_unavailable: "Direct messages are only available in the Windows app for now.",
   voice_full: "This voice channel already has eight participants.",
   voice_busy: "Leave your current voice channel first.",
   voice_unavailable: "Voice is unavailable. Try again later.",
@@ -18,7 +20,7 @@ const ERRORS = {
   update_required: "This version is no longer supported. Close SuperApp and open it again to update.",
   login: "Incorrect username or password.",
   registration: "Could not create your account. Try a different username.",
-  in_use: "Could not log in. Check whether you’re already logged in on another device.",
+  in_use: "Could not log in. If SuperApp is open on another device, log out there first.",
   network: "Connection lost. Check your internet connection and try again.",
   expired: "Your session expired. Please log in again.",
   unauthorized: "Your session expired. Please log in again.",
@@ -99,7 +101,7 @@ function receive(event, info) {
     refreshTimer ??= setTimeout(() => {
       refreshTimer = null;
       session?.submit("sync");
-    }, 180);
+    }, 1000);
   }
 }
 
@@ -227,7 +229,10 @@ function reply(info) {
   } else if (op === "mark_read") {
     pendingRead = false;
     lastRead[info.stream] = info.id;
-    session.submit("sync");
+    if ((state.unread[info.stream]?.[1] || 0) <= info.id) {
+      delete state.unread[info.stream];
+      update();
+    }
   } else if (op === "get_avatars") {
     info.names.forEach((name) => fetching.delete("user:" + name));
     for (const [name, [revision, image]] of Object.entries(data.avatars)) savePicture("user:" + name, revision, image);
@@ -290,7 +295,8 @@ function applySnapshot(data) {
   const signature = JSON.stringify([state.links, state.invites, state.spaces, state.unread, state.avatars]);
   if (signature !== shown || !kept) update();
   shown = signature;
-  if (state.stream && state.loaded) load();
+  if (state.stream && state.loaded &&
+      (state.stale || state.unread[state.stream]?.[1] > (state.posts.at(-1)?.id || 0))) load();
 }
 
 /* ---------- Navigation ---------- */
@@ -563,8 +569,8 @@ function settingsPage() {
         h("button", { class: "primary", disabled: !state.supportsAvatars, onclick: () => choosePhoto() }, "Choose picture"))),
     toggle("compact", "Compact messages", false),
     toggle("time", "Show timestamps", true),
-    h("p", { class: "muted note" }, "Messages arrive while SuperApp is open. Voice calls end if you lock your iPhone or switch apps."),
-    h("p", { class: "muted note" }, `SuperApp for iOS  ·  protocol ${VERSION}`),
+    h("p", { class: "muted note" }, "Messages arrive while SuperApp is open. Direct messages and voice are only available in the Windows app for now."),
+    h("p", { class: "muted note" }, `SuperApp for iOS ${VERSION}`),
   ]];
 }
 
@@ -603,7 +609,7 @@ function chatPage(page, key) {
   view.observer = new ResizeObserver(() => view.pinned && toEnd());
   view.observer.observe(timeline);
   updateComposer();
-  if (wide.matches) input.focus();
+  if (wide.matches && matchMedia("(hover: hover) and (pointer: fine)").matches) input.focus();
   load();
 }
 
@@ -969,6 +975,7 @@ function toast(text, error = false) {
 
 // iOS draws the keyboard over the page instead of resizing it, so follow the visible area.
 function fit() {
+  if (window.visualViewport.scale !== 1) return;
   const { height, offsetTop } = window.visualViewport;
   document.documentElement.style.setProperty("--height", height + "px");
   document.documentElement.style.setProperty("--top", offsetTop + "px");

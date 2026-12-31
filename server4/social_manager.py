@@ -401,9 +401,10 @@ async def execute(db: asyncpg.Connection, uid: str, data: dict) -> tuple[dict, s
     return {}, await manage(db, uid, op, data)
 
 
-def refresh(names: list[str], hint: dict | None = None) -> None:
-    """Send a content-free invalidation only to opted-in clients."""
-    sockets = [socket for name in names if getattr(socket := get_user(name), "social_enabled", False)]
+def refresh(names: list[str], hint: dict | None = None, private: bool = False) -> None:
+    """Send a content-free invalidation only to opted-in clients. Phones get none for private messages."""
+    sockets = [socket for name in names if getattr(socket := get_user(name), "social_enabled", False)
+               and not (private and getattr(socket, "mobile", False))]
     push(sockets, build_response(hint or {"event": "refresh"}, "social_event").encode())
 
 
@@ -468,7 +469,7 @@ async def social(data: Any, token: str | None) -> dict:
             push_group(get_group("global"), profile["name"], field(data, "body", 4000))
         elif data.get("op") == "send":
             logger.info("event=message_sent")
-        refresh(targets, hint)
+        refresh(targets, hint, "user" in data and data["op"] in ("send", "edit", "delete"))
         return {"ok": True, "result": result}
     except Denied as exc:
         return {"ok": False, "error": str(exc)}
