@@ -16,6 +16,7 @@ from tools.panel_admin import Deployment, Users
 from tools.panel_views import Views
 from tools.panel_managers import BACKUP_TASKS, Backups, Releases, perform
 from tools.panel_migrations import Migrations
+from tools.panel_load import LoadTesting
 from tools.panel_release import Notice
 from tools.panel_git_view import GitView
 from tools.panel_build import CHECK, PanelBuild, build as build_panel, self_check
@@ -162,6 +163,9 @@ class Panel(QWidget):
         self.deployment.layout().addWidget(self.phone_app)
         self.phone_app.requested.connect(lambda task: self.submit("manage", task))
         self.views.addTab(self.deployment, "Deployment")
+        self.load = LoadTesting(self.deployment.folder)
+        self.views.addTab(self.load, "Load Testing")
+        self.load.active.connect(self.benchmark_active)
         self.migrations = Migrations(self.deployment)
         self.views.addTab(self.migrations, "Migrations")
         self.migrations.ready.connect(self.resume_workflow)
@@ -250,9 +254,22 @@ class Panel(QWidget):
         elif task["flow"] == "release" and task["release"]["build"] is self.releases.package:
             self.submit("manage", task["release"])
 
+    def benchmark_active(self, active: bool) -> None:
+        """Keep server operations and benchmarks mutually exclusive."""
+        for i in range(self.views.count()):
+            if self.views.widget(i) != self.load:
+                self.views.setTabEnabled(i, not active)
+        if active:
+            self.timer.stop()
+            for button in (self.refresh, self.start, self.stop):
+                button.setEnabled(False)
+            self.note.setText("Isolated benchmark running. Service status refresh paused.")
+        else:
+            self.submit()
+
     def submit(self, action: str = "status", command: dict | None = None) -> None:
         """Do not overlap polling, start and stop operations."""
-        if self.closing:
+        if self.closing or self.load.process:
             return
         if action == "review_deploy":
             if self.deployment.tested:
@@ -307,6 +324,7 @@ class Panel(QWidget):
                            "test": "Testing local files on Ubuntu…",
                            "deploy": "Testing package, checking migrations and verifying startup…",
                            "status": "Checking Ubuntu over SSH…"}[action])
+        self.load.start.setEnabled(False)
         self.job = Operation(action, command, self.deployment.folder.text(), self.deployment.tested)
         self.job.finished.connect(self.finish)
         self.job.start()
@@ -315,6 +333,9 @@ class Panel(QWidget):
         """Restore polling after success or a recoverable transport failure."""
         job, self.job = self.job, None
         job.deleteLater()
+        if self.load.process:
+            return
+        self.load.start.setEnabled(True)
         if self.closing:
             # The window was hidden during a status poll, so closing it again
             # may never trigger Qt's lastWindowClosed signal.
@@ -420,6 +441,10 @@ class Panel(QWidget):
 
     def closeEvent(self, event: object) -> None:
         """Close only the local window after any pending worker exits."""
+        if self.load.process:
+            event.ignore()
+            self.note.setText("Stop the load test or wait for it to finish before closing.")
+            return
         if self.job and self.job.action in ("test", "deploy", "manage"):
             event.ignore()
             self.note.setText("Wait for the current operation to finish before closing.")

@@ -119,6 +119,93 @@ python -m venv .venv
 On Ubuntu use python3 to create the environment and .venv/bin/python for
 the remaining commands. Default discovery skips the integration tests.
 
+## Chat load test
+
+The [benchmark report](../benchmarks/README.md) compares four panel runs with
+1,000–5,000 sessions. The [CLI baseline](../benchmarks/chat-benchmark.md)
+covers smaller stages and the configured admission limit.
+
+### Control panel
+
+1. Rebuild the Windows panel under **Panel → Build newest**. Set the trusted local
+   project under **Deployment**. Saved changes are included even before a commit.
+2. Open **Load Testing**. Choose 2–5,000 users, 5–1,800 seconds and 1–20 total
+   messages per second (at most one per user per second). Start small. The
+   simulator rotates senders. Each message goes to every other user.
+3. Set **Login batch** (1–8, default 2). A batch of four or eight exercises the
+   two login slots. **Traffic only** replaces Argon2 checks with a random credential
+   pair limited to the disposable test database and loopback server. It still
+   uses the real socket handshake, token rotation, authorization, sync and history.
+   Leave it unchecked to measure real password verification. Compare like modes.
+4. Select **Run test** and confirm.
+   The timer starts once all users are ready. CPU and memory cover the entire
+   host including ramp-up. Latency plots show one-second chat windows.
+   The queue table samples the test process about four times per second.
+   **Waiting** counts requests and **Oldest** measures the longest current wait.
+   Peaks include waits between samples. Average and maximum wait cover admitted
+   requests that queued. **Avg work** measures time in the handler, excluding the
+   queue. Each sign-in uses two requests. Older runs show dashes for absent data.
+5. **Stop test** requests cleanup over SSH. Wait for it to finish before closing.
+   Service actions are paused during the run. The resource guard stops a run
+   below 768 MiB available RAM or 1 GiB free temp space. Above 90% CPU, the
+   generator pauses 75 ms between batches. At least ten additional successful logins
+   and the final login reset the CPU guard. Ten consecutive samples above 95%
+   CPU without login progress still stop a stalled ramp or a busy chat.
+   These safeguards cannot guarantee live performance.
+6. Select a run under **History** and choose **Export report** for Markdown.
+   Local JSON files live in `%LOCALAPPDATA%/SuperApp/Benchmarks`. They contain
+   aggregate samples and a package digest. Only **Passed** confirms all expected
+   recipient sets, the final heartbeat and the stored count. A stopped or failed
+   run is partial. More than two seconds of scheduling lag aborts the test.
+   Sends follow one clock across windows, so each second can start while the
+   preceding window is being verified. Up to three windows may overlap.
+   Heartbeats are staggered over five seconds. Each group starts independently
+   of prior replies. Overload errors identify late sends or a late window
+   (heartbeats, acknowledgements or delivery verification). Reports separate
+   window completion, which includes pacing, from per-message latency.
+
+Repeat with the same message rate and duration when comparing user counts.
+The timed mode sets only the temporary listener's limit to the requested count.
+The maximum input is a test ceiling, not verified capacity.
+For larger runs the fixture raises its own soft open-file limit to at least
+the target plus 256, inherited by the generator. The host hard limit and
+live service are unchanged. Long runs renew session tokens during heartbeats.
+The overall timeout includes a ramp allowance of 0.65 seconds per user
+(minimum 10 minutes). At 5,000 users, 10 messages/s requires 49,990 recipient
+deliveries/s. Increase load gradually on a shared host.
+
+### CLI baseline
+
+Run from the repository root with the operator's SSH access. Pick a quiet
+period. The low-priority test shares CPU, RAM and disk with the live service.
+
+```powershell
+python -m tests.load_chat --ssh
+python -m tests.load_chat --ssh --explore
+```
+
+The first command uses the local checkout's connection limit (currently 100)
+and tests 25, 50 and 100 sessions. The optional second command sets the limit
+to 240 in the disposable process only and tests 150 and 240. Both check that
+the next socket is rejected. Neither command deploys or edits configuration.
+
+The test starts the integration fixture on a random Ubuntu loopback port
+with a temporary PostgreSQL cluster, four pool connections and synthetic
+accounts. A separate client process uses distinct loopback addresses and
+logs in two users at a time. Ready time includes the WebSocket handshake,
+password checks, token rotation, join, sync and global history. Each stage
+spreads one message per user over 15 seconds. At the final level, clients
+also send 200 messages over 10 seconds, then one user sends ten in sequence,
+waiting for each acknowledgement. Application pings check session health.
+
+Each JSON line reports a stage. Latencies are milliseconds from send to
+acknowledgement or receipt by another client. The test checks every expected
+recipient, detects duplicate deliveries and checks the total stored row count.
+Only use results from a run ending in OK. The client shares the host, the
+database has fsync disabled and the fixture skips Nginx, TLS and release
+approval. This short test measures global chat, not sustained production
+capacity, simultaneous login storms or voice.
+
 ## Full suite
 
 Run `python run_server.py --test` from Windows, even while the server is running.

@@ -57,6 +57,16 @@ Login replaces the short-lived connection token with a session token bound to th
 
 [**Read the system guide**](docs/architecture.md) for diagrams, the login sequence, a complete message trace, permission checks, database tables and the update process.
 
+## Global chat benchmarks
+
+**5,000 WebSocket sessions** shared one global room in a 35-second test on a 2 vCPU, 4 GiB Ubuntu VPS. The server stored 105 posts and the test clients verified all 524,895 expected deliveries. A separate run with **2,500 sessions** and 10 posts per second verified **874,650 deliveries** in 35 scheduled seconds.
+
+[![Host CPU and delivery p95 for 2,500 sessions at 10 posts per second and 5,000 sessions at 3 posts per second](benchmarks/workloads.svg)](benchmarks/README.md)
+
+Both tests used synthetic credentials and a temporary PostgreSQL database. The generator ran on the same host over loopback. Public TLS, password verification and durable disk flushes were outside these two runs. The service configuration still caps connections at 100.
+
+[**Read the benchmark report**](benchmarks/README.md) for the four runs, queue measurements, latency and original exports.
+
 ## Server 4 control panel
 
 The operator opens a separate Windows app with an authorized SSH key. The overview puts service health, the WebSocket listener, PostgreSQL connections and online users side by side. A client can reach the listener and still fail login, so the panel separates connection events from authentication results.
@@ -100,6 +110,7 @@ python -m venv .venv
 | Build, test or sign the Windows client | [Desktop guide](client/README.md) |
 | Work on the iPhone and iPad app | [Mobile guide](ios/README.md) · [Phone sign-in](docs/mobile-login.md) |
 | Run the backend or integration suite | [Server 4 guide](server4/README.md) |
+| Measure WebSocket performance | [Run a load test](server4/README.md#chat-load-test) · [Results and methodology](benchmarks/README.md) |
 | Trace a WebSocket request | [Protocol](server4/docs/data-contracts.md) · [Social actions](server4/docs/phase4.md) |
 | See what's still in progress | [Status](AGENTSNOTES.md) · [Backlog](TODO.md) · [CI runs](https://github.com/TonzN/Server-project/actions/workflows/server4.yml) |
 | Follow the maintainer workflow in Norwegian | [Arbeidsflyt](ARBEIDSFLYT.md) · [Drift](server4/docs/drift.md) |

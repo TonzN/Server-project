@@ -4,7 +4,7 @@ Open work only. Git history and the [blog](blog/) hold what is finished. Current
 
 ## Next release
 
-- [ ] Run the PostgreSQL suite with the local [security limits](AGENTSNOTES.md#status-2026-12-31), then deploy the server and publish the iPhone app.
+- [ ] Deploy the server with the local [security limits](AGENTSNOTES.md#status-2026-12-31) and queues, then publish the iPhone app.
 - [ ] Choose a version above 0.6.5 for the next Windows build, which adds the password message.
 
 ## Test on real devices
@@ -33,6 +33,7 @@ Open work only. Git history and the [blog](blog/) hold what is finished. Current
 
 ## Operations
 
+- [ ] Repeat the [global chat benchmarks](benchmarks/README.md) at 3 posts/s across all room sizes on the same build. Measure sustained load with a separate generator before raising the live limit.
 - [ ] Store backups off the host, with the recovery keys kept separately.
 - [ ] Restore a real `server4_dev` archive in isolation and sign in against it. Only synthetic archives have been rehearsed.
 - [ ] Load test 10, 50 and 100 clients against isolated PostgreSQL, with EXPLAIN for unread, history and sync. SQL time is unmeasured.

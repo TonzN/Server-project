@@ -17,6 +17,18 @@ bruker rollen `server4_app`. Dette er ikke antall innloggede personer.
 Panelet viser tabellnavn og filtrerte logghendelser i UTC. **Refresh** oppdaterer
 med én gang. Ved SSH-feil betyr **Unknown** at statusen ikke kunne kontrolleres.
 
+## Belastningstest og rapporter
+
+Velg prosjektmappen i **Deployment** og åpne **Load Testing**. Testen bruker
+lokal kode og en midlertidig database på samme VPS som tjenesten. Start med
+lav belastning. Velg **Traffic only** for å måle chat uten Argon2, eller la
+feltet stå tomt for å ta med full passordkontroll.
+
+Velg en kjøring i **History** og trykk **Export report**. Lagre rapporter du
+vil dele i [benchmarks/](benchmarks/README.md) med et nytt filnavn. Rådataene
+blir liggende lokalt. Se [testoppsettet](server4/README.md#chat-load-test)
+for grenser, sikkerhetsstopp og målemetode.
+
 ## Commit og push fra Git-fanen
 
 1. Velg **Git → Choose folder** og prosjektroten. Mappen deles med Deployment og Releases.

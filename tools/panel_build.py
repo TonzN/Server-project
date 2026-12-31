@@ -97,7 +97,7 @@ def build(project: Path) -> dict:
     report = folder / "check.json"
     for args, error, timeout in [
             ([python, "-m", "unittest", "tools.test_managers", "tools.test_panel_git", "tools.test_panel_build",
-              "tools.test_panel_ios"],
+              "tools.test_panel_ios", "tools.test_panel_load"],
              "Panel tests failed.", 300),
             ([python, "-m", "tools.build_panel", "--output", folder],
              "Panel build failed. Check PyInstaller and the project environment.", 900),

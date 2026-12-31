@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import nullcontext
 from dataclasses import dataclass
 import inspect
 import logging
@@ -25,6 +26,7 @@ from security_manager import change_persmission_level, get_permission_level, ver
 from server_utils import get_id, get_user_profile
 from social_manager import social
 from traffic import Traffic
+from work_queue import QueueBusy, WorkQueue
 from operations import presence_socket
 import operator_controls
 import voice_manager
@@ -40,6 +42,9 @@ KEEPALIVE = ("ping", "renew_token")
 LASTING = frozenset(("create", "channel", "voice_create", "invite", "request"))
 # Stored messages are pushed to every member, and history pages are the largest replies.
 WRITES = frozenset(("send", "global_send", "edit", "delete"))
+LOGIN_QUEUE = WorkQueue(slots=2, capacity=24, timeout=4)
+MESSAGE_QUEUE = WorkQueue(slots=4, capacity=64, timeout=2)
+DISPATCH_QUEUE = WorkQueue(slots=4, capacity=64, timeout=2)
 PAGES = frozenset(("history", "global_history"))
 PASSWORD_MIN = 4  # New accounts only. Older accounts keep their passwords.
 RESERVED = frozenset(("global", "admin", "administrator", "moderator", "owner", "server", "superapp", "support", "system"))
@@ -100,14 +105,32 @@ class Session:
         self.mobile, self.version = mobile, version
         return ""
 
+    def valid_session(self, ws: object, token: str) -> bool:
+        """Recheck identity after a queue wait without spending traffic credits twice."""
+        if token != self.token or not utils.validate_token(token):
+            return False
+        if not self.account:
+            return True
+        profile = get_user_profile(token)
+        return bool(time.time() < self.deadline and profile and profile["socket"] is ws)
+
+    def recheck(self, ws: object, action: str, token: str, data: object) -> str:
+        """Reject an expired identity or changed login policy after waiting."""
+        if not self.valid_session(ws, token):
+            return "unauthorized"
+        if action not in AUTH:
+            return ""
+        error = self.admit(ws, action, data)
+        if not error and not self.mobile and not operator_controls.approved_client(data, token, action):
+            return "build_required"
+        return error
+
     def check(self, ws: object, action: str, token: str, data: object) -> str:
         """Reject stale, cross-socket and out-of-order requests before dispatch."""
-        if token != self.token or not utils.validate_token(token):
+        if not self.valid_session(ws, token):
             return "unauthorized"
         if self.account:
-            profile = get_user_profile(token)
-            if (action in AUTH or time.time() >= self.deadline or not profile
-                    or profile["socket"] is not ws):
+            if action in AUTH:
                 return "unauthorized"
             # A busy chat must never use up the allowance that keeps the session alive.
             limit = ("session", self.account, 10, 1) if action in KEEPALIVE else ("account", self.account, 30, 5)
@@ -210,6 +233,18 @@ async def safe_client_disconnect(client_socket, loop, username, token):
         await client_socket.close()
 
 
+def action_queue(action: str, data: object) -> WorkQueue | None:
+    """Classify admitted packets using the same write operations as traffic control."""
+    if action in KEEPALIVE:
+        return None
+    if action in AUTH:
+        return LOGIN_QUEUE
+    op = data.get("op") if action == "social" and isinstance(data, dict) else None
+    if action in message_function_keys or (isinstance(op, str) and op.strip() in WRITES):
+        return MESSAGE_QUEUE
+    return DISPATCH_QUEUE
+
+
 async def dispatch_action(action: str, data: Any, token: str | None) -> str | dict:
     """Call a configured action once and stringify its resolved result for legacy clients."""
     if not token and action not in message_function_keys:
@@ -295,9 +330,6 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
             if function == "renew_token":
                 await websocket.send(build_response(guard.renew(), tag).encode())
                 return function
-            if function == "set_user":
-                guard.verified = ""
-                token = utils.generate_token(min(ACCESS_SECONDS, SESSION_SECONDS))
         else:
             logger.info("event=packet_invalid")
             response = build_response("Invalid packet format", "error")
@@ -308,17 +340,24 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
         if function in func_keys:  #checks if action requested exist as something the client can call for
             try:
                 logger.debug("event=dispatch action=%s", function)
-                if function == "social":
-                    session = get_user_profile(token) if token else None
-                    if not session or session["socket"] is not websocket:
-                        response = {"ok": False, "error": "unauthorized"}
-                    else:
+                queue = action_queue(function, msg)
+                async with queue.slot() if queue else nullcontext(False) as waited:
+                    if waited:
+                        if (getattr(websocket, "revoked", False) is True
+                                or isinstance(getattr(websocket, "close_code", None), int)):
+                            return "Client closed"
+                        error = guard.recheck(websocket, function, token, msg)
+                    if not error:
+                        if function == "set_user":
+                            guard.verified = ""
+                            token = utils.generate_token(min(ACCESS_SECONDS, SESSION_SECONDS))
                         response = await dispatch_action(function, msg, token)
-                        if guard.mobile and msg["op"] == "sync" and response["ok"]:
+                        if function == "social" and guard.mobile and msg["op"] == "sync" and response["ok"]:
                             mobile_snapshot(response["result"])
-                else:
-                    response = await dispatch_action(function, msg, token)
 
+            except QueueBusy:
+                logger.warning("event=queue_busy action=%s", function)
+                error = "rate_limited"
             except Exception as e: #sends back error message, this error means something wrong happened while running given function
                 logger.warning("event=client_recieve_handler_failed error=%s", type(e).__name__)
                 response = build_response("Attempted running function and failed.\n Check if the input passed is right", tag)
@@ -327,6 +366,13 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
         else:
             response = build_response(f"invalid action: {function} | {function in func_keys}", tag)
             await websocket.send(response.encode())
+            return False
+
+        if error:
+            if function in AUTH:
+                guard.verified = ""
+            denied = {"ok": False, "error": error} if function == "social" else error
+            await websocket.send(build_response(denied, tag).encode())
             return False
 
         if response:

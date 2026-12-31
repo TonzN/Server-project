@@ -1038,6 +1038,39 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self.sign_in("ada")
             self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM operator_audit"), 5)
 
+    async def test_queue_isolation(self) -> None:
+        """Hold a write, reject overflow and keep reads and heartbeat responsive."""
+        a, b = await self.register("ada"), await self.register("bob")
+        for client in (a, b):
+            await self.call(client, "join_group_chat", ["global"])
+        queue = server.WorkQueue(1, 1, 3)
+        with patch.object(server, "MESSAGE_QUEUE", queue):
+            async with queue.slot():
+                send = asyncio.create_task(self.social(a, "global_send", body="first"))
+                for _ in range(100):
+                    if queue.waiters:
+                        break
+                    await asyncio.sleep(.01)
+                self.assertEqual(len(queue.waiters), 1)
+                await self.social(b, "global_send", "rate_limited", body="rejected")
+                self.assertFalse((await self.social(b, "global_history"))["posts"])
+                self.assertEqual(await self.call(b, "ping", "ping"), "pong")
+            self.assertTrue((await send)["id"])
+            await asyncio.wait_for(b[0].recv(), 2)
+            self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM messages"), 1)
+            self.assertEqual(queue.active, 0)
+
+    async def test_queue_login_overflow(self) -> None:
+        """Queue pressure must not count as a password failure or start registration."""
+        client = await self.connect()
+        with patch.object(server, "LOGIN_QUEUE", server.WorkQueue(1, 0, 1)):
+            async with server.LOGIN_QUEUE.slot():
+                data = dict(username="queuefixture", password="fixture-only")
+                for action in ("veus", "create_user"):
+                    self.assertEqual(await self.call(client, action, data), "rate_limited")
+            self.assertFalse(server.traffic.misses)
+            self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM users"), 0)
+
     async def test_parallel_clients(self) -> None:
         """Run concurrent loopback requests and verify each identity and cleanup."""
         names = [f"client{i}" for i in range(4)]

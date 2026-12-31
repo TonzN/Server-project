@@ -94,7 +94,7 @@ The desktop schedules application pings every eight seconds. The server checks f
 {"v":1,"action":"social","data":{"op":"send","channel":42,"body":"Meet at the bridge at 7?"},"tag":"desktop-18","token":"<session-token>"}
 ```
 
-The dispatcher resolves `function_keys`, invokes the handler once and awaits an awaitable result. Tests check both async dispatch maps. A successful social response carries a JSON object and echoes the tag.
+After identity and rate checks, [three bounded FIFO queues](../server4/docs/data-flow.md#bounded-dispatch) admit login, message writes and other requests independently. Requests that wait must pass a fresh session check. Ping and token renewal bypass the queues. The dispatcher resolves `function_keys`, invokes the handler once and awaits an awaitable result. Tests check both async dispatch maps. A successful social response carries a JSON object and echoes the tag.
 
 ```json
 {"data":[{"ok":true,"result":{"id":810}},"desktop-18"]}
@@ -141,6 +141,11 @@ History queries fetch up to 51 rows in descending ID order. The extra row indica
 | Legacy DM | Old rows remain in storage | [Retired WebSocket actions](../server4/docs/websocket-access.md#retired-websocket-actions) are unavailable |
 
 Global history checks for a username collision with `global` because the older receiver column stores names for several kinds of destinations. New social messages use separate channel and peer references. No migration has merged the legacy inbox into friend DMs.
+
+Each global post creates one stored row and up to one push per other subscriber.
+In the [global chat benchmarks](../benchmarks/README.md), 2,500 sessions at
+10 posts/s required more deliveries per second than 5,000 sessions at 3 posts/s.
+Session count alone cannot predict CPU load.
 
 ## PostgreSQL model
 
@@ -220,6 +225,7 @@ The [control panel](../server_panel.py) checks SSH access before displaying the 
 | --- | --- | --- |
 | [Commit and push](../tools/panel_git.py) | Selected whole files for commit, outgoing commits for push | Review each separately. Push stops if the remote has diverged. |
 | [Deploy](../server4/README.md#deployment-and-users) | Local snapshot, including uncommitted edits | Retest the same archive against an isolated database. Check migration IDs before stopping the service. |
+| [Load Testing](../tools/panel_load.py) | Local code, disposable loopback server and PostgreSQL cluster | Confirm shared VPS usage. The [generator](../tests/load_chat.py) streams aggregate queue and host samples over SSH. Only the temporary listener changes its capacity. |
 | [Deploy the iPhone app](../tools/panel_ios.py) | Saved `ios/` files, without tests and documentation | List changed files, then back up, replace and check the public page. A failed check restores the backup. |
 | [Back up](../tools/panel_backups.py) | PostgreSQL on Ubuntu | Confirm creation, then verify the encrypted archive. Existing archives can be checked independently. |
 | [Publish](../tools/panel_release.py) | Latest pushed commit on `dev-build` | Test and build in a temporary checkout, sign the manifest and review migration differences before publishing. |

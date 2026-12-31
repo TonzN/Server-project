@@ -10,7 +10,8 @@ Read this first, then [AGENTS.md](AGENTS.md). The only place that tracks release
 | Published client | [0.6.5](https://github.com/TonzN/Server-project/releases/tag/v0.6.5), built from `01c31ef`, uses nord-chat.no. Its signed minimum is 0.6.0. 0.6.0 came from `32656ce` and uses the old address |
 | Live login policy | Minimum 0.6.0 according to the signed releases, check it in the panel, with file checks enforced. Source clients cannot sign in to the live service |
 | Server | `3941e2f`, deployed by the owner on 2026-12-31 at 02:32 UTC. Includes phone voice, IPv6 grouping, registration limits, name rules and login lockout |
-| Security limits | Built locally, not deployed: at least four password characters for new accounts, one account limit shared by Windows and phones, a daily limit on wrong passwords, message and history [limits](server4/docs/session-and-unread.md#traffic-limits) and PostgreSQL timeouts. Local suites passed, PostgreSQL suite not run. No migration. The clear password message also needs the iPhone app and a new Windows build |
+| Security limits | Built locally, not deployed: at least four password characters for new accounts, one account limit shared by Windows and phones, a daily limit on wrong passwords, message and history [limits](server4/docs/session-and-unread.md#traffic-limits) and PostgreSQL timeouts. The clear password message also needs the iPhone app and a new Windows build |
+| Dispatch | Local [FIFO queues](server4/docs/data-flow.md#bounded-dispatch) for login, message writes and other actions. No migration. Isolated Ubuntu suite passed all 114 tests including security limits. The capacity baseline predates these queues. |
 | Nginx | Limits per address since 2026-12-31, set in `/etc/nginx/conf.d/limits.conf`. Refused requests get status 429 |
 | SSH | Keys only since 2026-12-31, set in `/etc/ssh/sshd_config.d/10-keys-only.conf` |
 | Migrations | 001–009. Nothing newer is pending |
@@ -59,4 +60,5 @@ Pick what the change touches. Full setup in the [server guide](server4/README.md
 | Phone web app | `node --test ios/test/ios.test.js` |
 | Panel | `python -m unittest tools.test_managers tools.test_panel_git tools.test_panel_build tools.test_panel_ios -v` |
 | PostgreSQL and WebSocket suite | `python run_server.py --test` (Ubuntu over SSH) |
+| Chat capacity | [Four panel runs and CLI baseline](benchmarks/README.md). Traffic only verified 5,000 sessions at 3 posts/s and 2,500 at 10 posts/s for 35 s. [Load Testing](server4/README.md#chat-load-test) changes only the disposable listener. Configured limit remains 100. |
 | Panel database | `tools.test_panel_database` on isolated Linux |

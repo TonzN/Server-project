@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 410" width="1000" height="410" role="img" aria-labelledby="title desc">
+<title id="title">Global chat under two different workloads</title>
+<desc id="desc">Each line has 35 samples from the exported reports. Run 3 has fewer sessions and more posts per second. Its mean CPU and mean window p95 are higher than run 4.</desc>
+<rect width="1000" height="410" rx="14" fill="#111623"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#eef2fe">
+<rect x="34" y="27" width="20" height="5" rx="2" fill="#ac9bff"/>
+<text x="66" y="35" font-weight="600" font-size="18" fill="#ac9bff" text-anchor="start">03   /   2,500 sessions   ·   10 posts/s</text>
+<rect x="519" y="27" width="20" height="5" rx="2" fill="#52dfbe"/>
+<text x="551" y="35" font-weight="600" font-size="18" fill="#52dfbe" text-anchor="start">04   /   5,000 sessions   ·   3 posts/s</text>
+<text x="35" y="88" font-weight="600" font-size="22" fill="#eef2fe" text-anchor="start">Host CPU (%)</text>
+<text x="65" y="331.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">0</text>
+<path d="M75 326.0h400" stroke="#344056"/>
+<text x="65" y="280.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">25</text>
+<path d="M75 275.0h400" stroke="#344056"/>
+<text x="65" y="229.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">50</text>
+<path d="M75 224.0h400" stroke="#344056"/>
+<text x="65" y="178.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">75</text>
+<path d="M75 173.0h400" stroke="#344056"/>
+<text x="65" y="127.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">100</text>
+<path d="M75 122.0h400" stroke="#344056"/>
+<text x="75.0" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">1</text>
+<text x="180.9" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">10</text>
+<text x="298.5" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">20</text>
+<text x="416.2" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">30</text>
+<text x="475.0" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">35</text>
+<polyline fill="none" stroke="#ac9bff" stroke-width="2.8" stroke-linejoin="round" points="75.00,155.66 86.76,146.68 98.53,132.00 110.29,137.30 122.06,140.16 133.82,152.40 145.59,127.10 157.35,148.52 169.12,188.30 180.88,132.81 192.65,133.22 204.41,145.46 216.18,143.42 227.94,142.81 239.71,132.61 251.47,146.68 263.24,137.91 275.00,151.99 286.76,132.40 298.53,137.50 310.29,143.62 322.06,156.68 333.82,155.46 345.59,153.01 357.35,153.21 369.12,155.25 380.88,158.72 392.65,144.44 404.41,148.52 416.18,156.07 427.94,155.05 439.71,156.07 451.47,144.64 463.24,149.95 475.00,152.19"/>
+<polyline fill="none" stroke="#52dfbe" stroke-width="2.8" stroke-linejoin="round" points="75.00,190.75 86.76,183.81 98.53,187.69 110.29,183.61 122.06,178.71 133.82,174.63 145.59,181.16 157.35,165.66 169.12,166.27 180.88,176.26 192.65,186.67 204.41,174.63 216.18,187.28 227.94,185.65 239.71,183.81 251.47,182.59 263.24,150.36 275.00,189.93 286.76,189.32 298.53,185.24 310.29,168.31 322.06,157.29 333.82,173.00 345.59,176.67 357.35,173.20 369.12,183.81 380.88,192.38 392.65,188.71 404.41,158.31 416.18,159.33 427.94,186.87 439.71,178.10 451.47,176.06 463.24,178.71 475.00,177.28"/>
+<text x="520" y="88" font-weight="600" font-size="22" fill="#eef2fe" text-anchor="start">Delivery p95 (ms)</text>
+<text x="550" y="331.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">0</text>
+<path d="M560 326.0h400" stroke="#344056"/>
+<text x="550" y="280.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">150</text>
+<path d="M560 275.0h400" stroke="#344056"/>
+<text x="550" y="229.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">300</text>
+<path d="M560 224.0h400" stroke="#344056"/>
+<text x="550" y="178.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">450</text>
+<path d="M560 173.0h400" stroke="#344056"/>
+<text x="550" y="127.0" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="end">600</text>
+<path d="M560 122.0h400" stroke="#344056"/>
+<text x="560.0" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">1</text>
+<text x="665.9" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">10</text>
+<text x="783.5" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">20</text>
+<text x="901.2" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">30</text>
+<text x="960.0" y="351" font-weight="400" font-size="15" fill="#b7c3d9" text-anchor="middle">35</text>
+<polyline fill="none" stroke="#ac9bff" stroke-width="2.8" stroke-linejoin="round" points="560.00,161.53 571.76,144.72 583.53,164.86 595.29,194.92 607.06,205.36 618.82,196.24 630.59,177.16 642.35,164.93 654.12,157.01 665.88,185.90 677.65,187.67 689.41,217.78 701.18,218.97 712.94,179.67 724.71,187.67 736.47,208.11 748.24,175.16 760.00,184.73 771.76,225.41 783.53,237.40 795.29,271.43 807.06,285.46 818.82,295.86 830.59,289.19 842.35,259.79 854.12,298.66 865.88,292.02 877.65,273.39 889.41,293.16 901.18,292.62 912.94,290.34 924.71,291.38 936.47,256.28 948.24,259.29 960.00,258.01"/>
+<polyline fill="none" stroke="#52dfbe" stroke-width="2.8" stroke-linejoin="round" points="560.00,254.02 571.76,233.35 583.53,267.77 595.29,249.76 607.06,268.01 618.82,230.18 630.59,240.02 642.35,233.14 654.12,238.16 665.88,249.57 677.65,266.15 689.41,244.90 701.18,268.87 712.94,246.86 724.71,249.54 736.47,262.24 748.24,167.32 760.00,271.19 771.76,270.76 783.53,270.02 795.29,253.93 807.06,241.17 818.82,244.26 830.59,263.29 842.35,244.00 854.12,260.41 865.88,273.36 877.65,256.42 889.41,219.13 901.18,182.26 912.94,268.89 924.71,247.44 936.47,252.73 948.24,267.93 960.00,252.71"/>
+<text x="500" y="390" font-weight="400" font-size="16" fill="#b7c3d9" text-anchor="middle">Scheduled one-second windows after sign-in</text>
+</g></svg>
