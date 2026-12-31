@@ -30,7 +30,7 @@ flowchart LR
     Updater -->|"HTTPS"| Releases["GitHub Releases"]
 ```
 
-A desktop client opens one WebSocket per session. Nginx terminates TLS for `wss://vps-5510.onecom-cloud.one/ws` and forwards the connection to `127.0.0.1:8765`. The backend opens its database pool before accepting connections. The desktop has no database credentials and never connects directly to PostgreSQL.
+A desktop client opens one WebSocket per session. Nginx terminates TLS for `wss://nord-chat.no/ws` (client 0.6.0 and later) and `wss://vps-5510.onecom-cloud.one/ws` (older clients), and forwards the connection to `127.0.0.1:8765`. The backend opens its database pool before accepting connections. The desktop has no database credentials and never connects directly to PostgreSQL.
 
 | Feature | What the user sees | Where the state lives |
 | --- | --- | --- |
@@ -220,6 +220,7 @@ The [control panel](../server_panel.py) checks SSH access before displaying the 
 | --- | --- | --- |
 | [Commit and push](../tools/panel_git.py) | Selected whole files for commit, outgoing commits for push | Review each separately. Push stops if the remote has diverged. |
 | [Deploy](../server4/README.md#deployment-and-users) | Local snapshot, including uncommitted edits | Retest the same archive against an isolated database. Check migration IDs before stopping the service. |
+| [Deploy the iPhone app](../tools/panel_ios.py) | Saved `ios/` files, without tests and documentation | List changed files, then back up, replace and check the public page. A failed check restores the backup. |
 | [Back up](../tools/panel_backups.py) | PostgreSQL on Ubuntu | Confirm creation, then verify the encrypted archive. Existing archives can be checked independently. |
 | [Publish](../tools/panel_release.py) | Latest pushed commit on `dev-build` | Test and build in a temporary checkout, sign the manifest and review migration differences before publishing. |
 | [Update the panel](../tools/panel_build.py) | Saved panel files in the selected project | Test, build and start-check a new EXE, then approve the switch. The previous EXE is kept. |

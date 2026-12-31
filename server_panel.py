@@ -19,6 +19,7 @@ from tools.panel_migrations import Migrations
 from tools.panel_release import Notice
 from tools.panel_git_view import GitView
 from tools.panel_build import CHECK, PanelBuild, build as build_panel, self_check
+from tools.panel_ios import IOS_TASKS, MobileApp, ios_task
 from tools import panel_git
 
 STYLE = """
@@ -68,6 +69,8 @@ class Operation(QThread):
                         self.result = panel_git.perform(Path(self.folder), self.command["task"])
                     elif self.command["kind"] == "panel_build":
                         self.result = build_panel(Path(self.command["project"]))
+                    elif self.command["kind"] in IOS_TASKS:
+                        self.result = ios_task(self.command)
                     else:
                         self.result = perform(self.command)
                 except Notice as error:
@@ -102,7 +105,7 @@ class Panel(QWidget):
         self.closing = False
         self.setWindowIcon(QIcon(str(ROOT / "client/superapp.svg")))
         self.setWindowTitle("Server 4  ·  Control panel")
-        self.setMinimumSize(870, 510)
+        self.setMinimumSize(870, 640)
         self.resize(1220, 720)
         self.setStyleSheet(STYLE)
         page = QVBoxLayout(self)
@@ -155,6 +158,9 @@ class Panel(QWidget):
         self.git = GitView(self.deployment)
         self.views.addTab(self.git, "Git")
         self.git.requested.connect(lambda task: self.submit("manage", {"kind": "git", "task": task}))
+        self.phone_app = MobileApp(self.deployment.folder)
+        self.deployment.layout().addWidget(self.phone_app)
+        self.phone_app.requested.connect(lambda task: self.submit("manage", task))
         self.views.addTab(self.deployment, "Deployment")
         self.migrations = Migrations(self.deployment)
         self.views.addTab(self.migrations, "Migrations")
@@ -278,6 +284,9 @@ class Panel(QWidget):
                     self.deployment.report.appendPlainText(status)
             elif kind == "panel_build":
                 self.builder.status.setPlainText("Testing, building and checking the new panel. This takes about a minute…")
+            elif kind in IOS_TASKS:
+                self.phone_app.status.setText("Comparing local and live files…" if kind == "ios_review" else
+                                              "Backing up, replacing files and checking the public page…")
             elif kind in BACKUP_TASKS:
                 self.backups.status.setText(messages[kind])
             else:
@@ -343,6 +352,8 @@ class Panel(QWidget):
                 self.builder.display(job.result)
                 if self.closing:
                     return
+            elif job.command["kind"] in IOS_TASKS:
+                self.phone_app.display(job.command, job.result)
             elif job.command["kind"] == "database":
                 self.migrations.display(job.command, job.result)
                 if not self.job:

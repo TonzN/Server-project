@@ -12,7 +12,7 @@ This is a compatibility barrier for unofficial ports. Anyone with the public fil
 
 ## Phones
 
-A login with `client_type: "mobile"` skips the Windows file proof. It needs the exact configured Origin, its own minimum version and the operator's switch. The type is fixed when the attempt starts. After login the server allows only heartbeat, renewal, global chat and the operations in `MOBILE_OPS`, never private messages, Signal, voice or legacy actions. Any program can pose as a phone, so these limits apply regardless of what the client shows. See [phone sign-in](../../docs/mobile-login.md).
+A login with `client_type: "mobile"` skips the Windows file proof. It needs exactly one Origin, equal to `mobile_origin` or an entry in `mobile_extra_origins`, its own minimum version and the operator's switch. The type is fixed when the attempt starts. After login the server allows only heartbeat, renewal, global chat and the operations in `MOBILE_OPS`, never private messages, Signal, voice or legacy actions. Any program can pose as a phone, so these limits apply regardless of what the client shows. See [phone sign-in](../../docs/mobile-login.md).
 
 ## Entry points
 

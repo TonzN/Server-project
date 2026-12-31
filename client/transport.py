@@ -12,7 +12,7 @@ from client import __version__
 from client.contracts import ClientError, build_proof, file_mark, packet, result, unpack
 from client.secure_dm import DirectMessages
 
-ENDPOINT = "wss://vps-5510.onecom-cloud.one/ws"
+ENDPOINT = "wss://nord-chat.no/ws"
 
 
 async def session(url: str, user: str, password: str, register: bool,

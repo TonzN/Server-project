@@ -639,9 +639,14 @@ function settingsPage() {
     toggle("compact", "Compact messages", false),
     toggle("time", "Show timestamps", true),
     h("p", { class: "muted note" }, "Messages arrive while SuperApp is open. Direct messages and voice are only available in the Windows app for now."),
+    oldIcon() && h("p", { class: "muted note" }, "Is the top of the screen blurred? Remove SuperApp from your Home Screen, open the link in Safari and add it again."),
     h("p", { class: "muted note" }, `SuperApp for iOS ${VERSION}`),
   ]];
 }
+
+// iOS keeps the status bar style from when the icon was added. Only the old one leaves a safe area above an installed app.
+const oldIcon = () => navigator.standalone === true && innerHeight > innerWidth
+  && parseFloat(getComputedStyle(document.querySelector("#status-edge")).scrollMarginTop) > 0;
 
 // Ignore a stored value this version does not know.
 function messageTheme() {
@@ -1062,9 +1067,9 @@ function fit() {
   if (window.visualViewport.scale !== 1) return;
   const { height, offsetTop } = window.visualViewport;
   const keyboard = window.innerHeight - height > 120;
-  // On the Home Screen iOS can report a height that is too short, which lifts the bottom row. 100vh is the full area.
+  // On the Home Screen iOS can report a height that is too short, which lifts the bottom row. --full corrects it.
   const full = navigator.standalone === true && !keyboard;
-  document.documentElement.style.setProperty("--height", full ? "100vh" : height + "px");
+  document.documentElement.style.setProperty("--height", full ? "var(--full)" : height + "px");
   document.documentElement.style.setProperty("--top", full ? "0px" : offsetTop + "px");
   document.documentElement.classList.toggle("keyboard", keyboard);
   document.documentElement.classList.toggle("installed", navigator.standalone === true);

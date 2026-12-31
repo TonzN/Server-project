@@ -108,6 +108,22 @@ beholde paneløkten åpen og trykke **Retry minimum**. Kontroller ny innlogging 
 4. Bekreft frakobling av klientene. Ved oppstartsfeil forsøker panelet å gjenopprette forrige kode. Tilbakeføring av kode angrer ikke SQL som er godkjent og kjørt.
 5. Kontroller **Listening**, databaseforbindelser og innlogging i klienten.
 
+## Legg ut iPhone-appen
+
+Serverinstallasjonen tar ikke med `ios/`. Appen legges ut for seg nederst i **Deployment**.
+
+1. Velg prosjektmappen og trykk **Review & deploy app**. Panelet sammenligner de lagrede
+   filene med det som ligger ute, også endringer som ikke er committet. Er Node.js
+   installert, kjøres apptestene først.
+2. Les listen over filer og godkjenn. Panelet tar først en kopi i
+   `/root/superapp-ios-<tidspunkt>` på Ubuntu og bytter så filene.
+3. Panelet henter siden fra den offentlige adressen og sjekker hver fil. Stemmer de ikke,
+   legges forrige versjon tilbake. Serveren kjører hele tiden.
+
+Lukk appen på telefonen og åpne den igjen for å få ny versjon. Adressen leses fra
+`mobile_origin` i konfigurasjonen som er installert på serveren. Etter et domenebytte
+advarer panelet hvis appen fortsatt kobler til en annen adresse.
+
 ## Oppdater selve panelet
 
 Fanen **Panel** viser hvilken commit panelet er bygget fra. En prikk i fanenavnet betyr

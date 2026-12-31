@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>SuperApp</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; manifest-src 'self'; connect-src 'self' wss://vps-5510.onecom-cloud.one https://vps-5510.onecom-cloud.one; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; manifest-src 'self'; connect-src 'self' wss://nord-chat.no wss://vps-5510.onecom-cloud.one https://vps-5510.onecom-cloud.one; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#10121b">
   <meta name="color-scheme" content="dark">
@@ -12,7 +12,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SuperApp">
-  <!-- Not black-translucent: iOS 26 blurs whatever lies under the status bar, and the page height comes out too short. -->
+  <!-- Not black-translucent: iOS 26 then blurs the top of the page whatever it draws. Also needs #status-edge below. -->
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -21,6 +21,7 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
+  <div id="status-edge" aria-hidden="true"></div>
   <div id="app"></div>
   <div id="toast" role="status" aria-live="polite"></div>
   <noscript>SuperApp needs JavaScript.</noscript>

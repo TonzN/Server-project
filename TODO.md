@@ -6,11 +6,12 @@ Open work only. Git history and the [blog](blog/) hold what is finished. Current
 
 - [ ] Rebuild and install the control panel once by hand to get the **Panel** tab. Later updates build from there.
 - [ ] Open phone sign-in, then registration after checking denial rates. Follow the [rollout steps](docs/mobile-login.md#work-split-and-rollout).
+- [ ] Finish nord-chat.no: deploy the server, then the iPhone app, then sign in from a phone at https://nord-chat.no/app/. Client 0.6.0 connects to nord-chat.no. Keep vps-5510.onecom-cloud.one running for 0.5.0 clients and existing Home Screen icons.
 - [ ] Build and publish the 0.6.0 client. Leave **Minimum** blank to keep it optional for 0.5.0.
 
 ## Test on real devices
 
-- [ ] Commit the `ios/` changes published on 2026-12-31. Add the Home Screen icon again and check scrolling, swiping, the top edge and the account bar on the iPhone.
+- [ ] Add the Home Screen icon again and check scrolling, swiping, the top edge and the account bar on the iPhone.
 - [ ] [Physical iPhone and iPad](ios/README.md#physical-device-checklist): install, keyboard, screen lock and return.
 - [ ] [Signal DMs](docs/signal-dms.md) between two packaged clients on separate PCs. Compare safety numbers, then send, edit, delete, deliver offline and reconnect.
 - [ ] Voice with two people on separate networks, real microphones and the packaged client.

@@ -64,6 +64,8 @@ Choose the trusted local repository root under **Deployment**. **Run tests** sna
 
 **Deploy tested build** re-tests the same in-memory archive. Later local changes require another test. The installer compares migration IDs with server4_dev before stopping the service. The panel offers a database update before the installation confirmation. The installer retains the previous directory, preserves server-managed state, restarts the service and checks that its PID owns the listener twice. A failed start attempts to restore the previous code and running state. A code rollback never reverts SQL. Verify WSS independently.
 
+**Review & deploy app** publishes `ios/` on its own through [panel_ios.py](../tools/panel_ios.py). It lists the changed files, backs up the live folder to `/root`, swaps it and compares every public file. A mismatch restores the backup. The address is `mobile_origin` from the installed configuration.
+
 **Users** requires a running Server 4. The private owner-only operator socket lists username, ID, global role, ban status and session reference. A ban disconnects the current session and persists until lifted. End session leaves future sign-ins enabled. Changes are audited with encrypted target and operation fields. Losing the read-position master key also breaks ban lookups and audit recovery, so preserve it securely. Basic and admin are account labels. Neither grants SSH privileges or changes space membership.
 
 The same tab opens and closes phone sign-in and phone registration. Both are off by default and stored in `~/.config/server4/mobile-policy.json`. Closing sign-in does not end existing phone sessions. See [phone sign-in](../docs/mobile-login.md).

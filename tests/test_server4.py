@@ -263,6 +263,10 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await reply("veus", self.phone(client_type=kind), self.origin), "unauthorized")
             for version in ("0.0.9", "", None, 1):
                 self.assertEqual(await reply("veus", self.phone(client_version=version), self.origin), "update_required")
+            for extra in server.config["mobile_extra_origins"]:
+                self.assertEqual(await reply("veus", self.phone(client_version="0.0.9"), extra), "update_required")
+                for origins in ((extra + "/",), (extra.replace("https", "http"),)):
+                    self.assertEqual(await reply("veus", self.phone(), *origins), "unauthorized")
             self.controls.mobile["register"] = False
             self.assertEqual(await reply("create_user", self.phone(), self.origin), "registration_closed")
             self.controls.mobile["login"] = False

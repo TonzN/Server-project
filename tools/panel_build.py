@@ -96,7 +96,8 @@ def build(project: Path) -> dict:
     exe = folder / (NAME + ".exe")
     report = folder / "check.json"
     for args, error, timeout in [
-            ([python, "-m", "unittest", "tools.test_managers", "tools.test_panel_git", "tools.test_panel_build"],
+            ([python, "-m", "unittest", "tools.test_managers", "tools.test_panel_git", "tools.test_panel_build",
+              "tools.test_panel_ios"],
              "Panel tests failed.", 300),
             ([python, "-m", "tools.build_panel", "--output", folder],
              "Panel build failed. Check PyInstaller and the project environment.", 900),
@@ -117,7 +118,8 @@ def self_check(create: object, output: Path) -> int:
     try:
         info = current()
         here = Path(__file__).parent
-        needed = (here / "panel_probe.py", here / "panel_backups.py", here.parent / "client/superapp.svg")
+        needed = (here / "panel_probe.py", here / "panel_backups.py", here / "panel_site.py",
+                  here.parent / "client/superapp.svg")
         if not info or not all(path.is_file() for path in needed):
             return 1
         create()

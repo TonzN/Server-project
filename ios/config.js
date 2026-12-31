@@ -1,5 +1,3 @@
-// The chat service. Same address as client/transport.py.
-// A copy served from localhost talks to a Server 4 behind the same local proxy instead.
-export const ENDPOINT = ["localhost", "127.0.0.1"].includes(location.hostname)
-  ? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`
-  : "wss://vps-5510.onecom-cloud.one/ws";
+// The chat service, on the address this page was opened from. Every address needs /ws in Nginx,
+// connect-src in index.html and an entry in mobile_origin or mobile_extra_origins on the server.
+export const ENDPOINT = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;

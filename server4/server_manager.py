@@ -74,8 +74,9 @@ class Session:
         """Fix the client type when a login attempt starts. Phones are never proof of an official app."""
         mobile = isinstance(data, dict) and "client_type" in data
         if mobile:
-            if (data["client_type"] != "mobile"
-                    or ws.request.headers.get_all("Origin") != [config["mobile_origin"]]):
+            origins = ws.request.headers.get_all("Origin")
+            allowed = (config["mobile_origin"], *config.get("mobile_extra_origins", ()))
+            if data["client_type"] != "mobile" or len(origins) != 1 or origins[0] not in allowed:
                 return "unauthorized"
             if not supported_client(data, config["minimum_mobile_version"]):
                 return "update_required"

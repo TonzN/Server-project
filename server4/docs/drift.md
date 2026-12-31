@@ -7,8 +7,8 @@ Hva som er installert akkurat nå, står i [AGENTSNOTES.md](../../AGENTSNOTES.md
 
 | Del | Hvor |
 | --- | --- |
-| Klientadresse | `wss://vps-5510.onecom-cloud.one/ws` |
-| TLS | Nginx med Let's Encrypt-sertifikat. Sender `/ws` til `127.0.0.1:8765` og `/rtc` til LiveKit |
+| Klientadresse | `wss://nord-chat.no/ws` fra klient 0.6.0. Eldre klienter bruker `wss://vps-5510.onecom-cloud.one/ws`, så begge må virke |
+| TLS | Nginx med ett Let's Encrypt-sertifikat per adresse. `myapp` er one.com-adressen, `nord-chat` er nord-chat.no og `www`, begge i `/etc/nginx/sites-available/`. Sender `/ws` til `127.0.0.1:8765` og `/rtc` til LiveKit |
 | Mobilappen | Statiske filer i `/var/www/superapp-ios/`, vist på `/app/` |
 | Server 4 | systemd-tjenesten `server4.service`, kode i `~/Server-project-dev/server4` |
 | Database | PostgreSQL `server4_dev` med rollen `server4_app` |

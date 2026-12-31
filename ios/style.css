@@ -8,7 +8,14 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--rail); color: var(--text); overflow: hidden; overscroll-behavior: none; }
-.installed, .installed body { height: 100vh; }
+/* A Home Screen icon from before the status bar change starts one safe area short in dvh. For newer icons 100vh is too tall. */
+:root { --full: min(100vh, calc(100dvh + env(safe-area-inset-top, 0px))); }
+.installed, .installed body { height: var(--full); }
+/* iOS 26 paints the status bar in the color of a fixed, full-width element at the top, and blurs the page if it finds none.
+   It reads background-color without looking at pixels, so clipping to text keeps the strip invisible. Must exceed 10px. */
+#status-edge { position: fixed; z-index: 30; top: 0; left: 0; right: 0; height: 12px; background-color: var(--side); -webkit-background-clip: text; background-clip: text;
+  pointer-events: none; scroll-margin-top: env(safe-area-inset-top, 0px); }
+body:has(#app.login) #status-edge { background-color: var(--canvas); }
 body { font: 16px/1.4 -apple-system, system-ui, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
 h1, h2, p { margin: 0; }
 h1 { font-size: 20px; line-height: 1.25; }

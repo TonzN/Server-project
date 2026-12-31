@@ -20,7 +20,7 @@ Open http://127.0.0.1:8080/ for a layout preview. A static server alone cannot h
 
 ## Physical device checklist
 
-The public site serves static runtime assets from `/var/www/superapp-ios/` at `/app/`. A server deployment does not update them, so publish changes to `ios/` separately. Keep tests and documentation outside the web root. Files are served with `no-cache` and there is no service worker, so an installed app gets a new version when it is closed and reopened. iOS reads the status bar style only when the icon is added, so remove and add the Home Screen icon again after it changes. Use an isolated backend and disposable accounts for steps 2–4. Keep the connection policy in index.html aligned with the test host.
+The public site serves static runtime assets from `/var/www/superapp-ios/` at `/app/`. A server deployment does not update them, so publish changes to `ios/` under **Deployment → Review & deploy app** in the control panel. Keep tests and documentation outside the web root. Files are served with `no-cache` and there is no service worker, so an installed app gets a new version when it is closed and reopened. The sharp top on iOS 26 needs both the `default` status bar style and the `#status-edge` strip. iOS reads the status bar style only when the icon is added, so remove and add the Home Screen icon again after it changes. Use an isolated backend and disposable accounts for steps 2–4. Keep the connection policy in index.html aligned with the test host.
 
 1. Open the site in Safari, select **Share** and **Add to Home Screen**, then launch from the icon.
 2. Register two accounts. Test sign-out, login, friend requests and invitations to both kinds of spaces.
@@ -42,7 +42,7 @@ The public site serves static runtime assets from `/var/www/superapp-ios/` at `/
 
 | File | Purpose |
 | --- | --- |
-| [config.js](config.js) | Service address. Update `connect-src` in [index.html](index.html) too if it or the LiveKit address changes |
+| [config.js](config.js) | Uses the address the page was opened from. A new address needs `connect-src` in [index.html](index.html), Nginx and `mobile_extra_origins` on the server. A new LiveKit address needs `connect-src` too |
 | [protocol.js](protocol.js) | Login, token renewal, heartbeat and requests. Counterpart of `client/transport.py` |
 | [state.js](state.js) | Conversations and history. Counterpart of `client/state.py` |
 | [voice.js](voice.js) | LiveKit audio. Counterpart of `client/voice.py` |

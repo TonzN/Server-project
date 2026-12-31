@@ -4,6 +4,7 @@
     "minimum_client_version": "0.2.4",
     "minimum_mobile_version": "0.1.0",
     "mobile_origin": "https://vps-5510.onecom-cloud.one",
+    "mobile_extra_origins": ["https://nord-chat.no"],
     "run_server": true,
     "user_capacity": 100,
     "client_cmds": {

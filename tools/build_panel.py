@@ -31,7 +31,8 @@ def build(output: Path | None = None) -> None:
                     "--name", NAME, "--paths", str(root), "--distpath", str(output or root / "dist"),
                     "--specpath", str(work), "--workpath", str(work), "--icon", str(icon),
                     "--add-data", f"{svg};client", "--add-data", f"{root / 'tools/panel_probe.py'};tools",
-                    "--add-data", f"{root / 'tools/panel_backups.py'};tools", "--add-data", f"{info};tools",
+                    "--add-data", f"{root / 'tools/panel_backups.py'};tools", "--add-data", f"{root / 'tools/panel_site.py'};tools",
+                    "--add-data", f"{info};tools",
                     str(root / "server_panel.py")], cwd=root, check=True)
 
 
