@@ -10,7 +10,7 @@ Open work only. Git history and the [blog](blog/) hold what is finished. Current
 
 ## Test on real devices
 
-- [ ] Publish the local `ios/` changes to `/app/`, add the Home Screen icon again and check scrolling, swiping, the top edge and the account bar on the iPhone.
+- [ ] Commit the `ios/` changes published on 2026-12-31. Add the Home Screen icon again and check scrolling, swiping, the top edge and the account bar on the iPhone.
 - [ ] [Physical iPhone and iPad](ios/README.md#physical-device-checklist): install, keyboard, screen lock and return.
 - [ ] [Signal DMs](docs/signal-dms.md) between two packaged clients on separate PCs. Compare safety numbers, then send, edit, delete, deliver offline and reconnect.
 - [ ] Voice with two people on separate networks, real microphones and the packaged client.

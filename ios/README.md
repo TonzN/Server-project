@@ -20,7 +20,7 @@ Open http://127.0.0.1:8080/ for a layout preview. A static server alone cannot h
 
 ## Physical device checklist
 
-The public site serves static runtime assets from `/var/www/superapp-ios/` at `/app/`. A server deployment does not update them, so publish changes to `ios/` separately. Keep tests and documentation outside the web root. iOS reads the status bar style only when the icon is added, so remove and add the Home Screen icon again after it changes. Use an isolated backend and disposable accounts for steps 2–4. Keep the connection policy in index.html aligned with the test host.
+The public site serves static runtime assets from `/var/www/superapp-ios/` at `/app/`. A server deployment does not update them, so publish changes to `ios/` separately. Keep tests and documentation outside the web root. Files are served with `no-cache` and there is no service worker, so an installed app gets a new version when it is closed and reopened. iOS reads the status bar style only when the icon is added, so remove and add the Home Screen icon again after it changes. Use an isolated backend and disposable accounts for steps 2–4. Keep the connection policy in index.html aligned with the test host.
 
 1. Open the site in Safari, select **Share** and **Add to Home Screen**, then launch from the icon.
 2. Register two accounts. Test sign-out, login, friend requests and invitations to both kinds of spaces.

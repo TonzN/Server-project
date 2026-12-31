@@ -11,8 +11,8 @@ Read this first, then [AGENTS.md](AGENTS.md). The only place that tracks release
 | Live login policy | Minimum 0.5.0 with file checks enforced. Source clients cannot sign in to the live service |
 | Server | `32656ce`, deployed by the owner on 2026-12-31 after all tests passed |
 | Migrations | 001–009. Nothing newer is pending |
-| Phones | [Phone sign-in](docs/mobile-login.md) is on the server, and the [web app](ios/README.md) at `/app/` matches `32656ce`. The owner signed in and sent messages from a real iPhone on 2026-12-31. No DMs or voice. Local, unpublished edits in `ios/` add swiping, touch highlights, box themes and fixes for scrolling, the blurred top and the account bar |
-| Unverified | Two-person audible call, [Signal DMs](docs/signal-dms.md) on two PCs, the local `ios/` changes on a real iPhone, restore of a real archive |
+| Phones | [Phone sign-in](docs/mobile-login.md) is on the server, and the [web app](ios/README.md) at `/app/` matches the local uncommitted `ios/` files, published on 2026-12-31 after the server deployment. The owner signed in and sent messages from a real iPhone on 2026-12-31. No DMs or voice. That test was before the current files, which add swiping, touch highlights, box themes and fixes for scrolling, the blurred top and the account bar |
+| Unverified | Two-person audible call, [Signal DMs](docs/signal-dms.md) on two PCs, the current `ios/` changes on a real iPhone, restore of a real archive |
 
 `minimum_client_version` in `server4/config.json` is a floor of 0.2.4, not the live minimum. The panel sets the live one per release. Raising it blocks older clients and it cannot be lowered. Phones have a separate version, `VERSION` in `ios/protocol.js`, checked against `minimum_mobile_version`.
 
