@@ -617,7 +617,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.social(bob, "accept", user="ada")
         await self.social(ada, "create", kind="server", name="fixture")
         space = (await self.social(ada, "sync"))["spaces"][0]
-        self.assertNotIn("voice_channels", space)
+        self.assertEqual(space["voice_channels"], [])
         await self.social(ada, "invite", space=space["id"], user="bob")
         await self.social(bob, "join", space=space["id"])
         channel = space["channels"][0]["id"]
@@ -627,10 +627,29 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self.social(ada, op, "forbidden", user="bob", id=mid, body="fixture")
         carl = await self.register("carl")
         await self.social(carl, "history", "forbidden", channel=channel)
+        await self.phone_voice(ada, bob, carl, space["id"])
         await self.social(carl, "request", user="ada")
         await self.social(ada, "accept", user="carl")
         await self.social(carl, "send", "device_missing", user="ada", sealed="2." + base64.b64encode(b"x" * 32).decode())
         self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM posts WHERE peer IS NOT NULL"), 0)
+
+    async def phone_voice(self, ada: tuple, bob: tuple, carl: tuple, space: int) -> None:
+        """Phones use voice under the same role, membership and seat rules as Windows."""
+        import voice_manager as voice
+        await self.social(bob, "voice_create", "forbidden", space=space, name="Lobby")
+        await self.social(ada, "voice_create", space=space, name="Lobby")
+        channel = (await self.social(bob, "sync"))["spaces"][0]["voice_channels"][0]["id"]
+        config = dict(url="wss://voice.test", key="fixture", secret="x" * 32)
+        with patch.object(voice, "settings", return_value=config), patch.object(voice, "control"), \
+                patch.dict(voice.seats, clear=True):
+            await self.social(carl, "voice_join", "forbidden", channel=channel)
+            self.assertEqual((await self.social(bob, "voice_join", channel=channel, user="ada"))["channel"], channel)
+            self.assertEqual(voice.people(channel), ["bob"])
+            await self.social(bob, "voice_join", "voice_busy", channel=channel)
+            await self.social(ada, "voice_leave", user="bob")
+            self.assertEqual(voice.people(channel), ["bob"])
+            await self.social(bob, "voice_leave")
+            self.assertEqual(voice.people(channel), [])
 
     async def test_older_server(self) -> None:
         """The desktop falls back to the string reply when structured sending is not announced."""
@@ -832,10 +851,13 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         """Two simultaneous registrations of one name create a single account."""
         clients = [await self.connect() for _ in range(2)]
         data = dict(username="ada", password="fixture-only")
-        with patch.object(server, "db_get_user_profile", return_value=None):
+        with patch.object(server, "db_name_taken", return_value=False):
             replies = await asyncio.gather(*(self.call(c, "create_user", data) for c in clients))
         self.assertEqual(sorted(replies), ["1", "False"])
         self.assertEqual(await self.pool.fetchval("SELECT count(*) FROM users"), 1)
+        self.assertTrue(await db.db_name_taken("ADA"))
+        self.assertFalse(await db.db_name_taken("ada_"))
+        self.assertEqual(await self.call(await self.connect(), "create_user", dict(data, username="Ada")), "False")
         self.assertIsNone(await db.db_add_user_profile(["ada", "dummy", "basic", "normal"]))
         self.assertEqual(await db.db_add_user_profile(["Ada", "dummy", "basic", "normal"]), "INSERT 0 1")
 

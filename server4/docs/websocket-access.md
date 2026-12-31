@@ -12,7 +12,7 @@ This is a compatibility barrier for unofficial ports. Anyone with the public fil
 
 ## Phones
 
-A login with `client_type: "mobile"` skips the Windows file proof. It needs exactly one Origin, equal to `mobile_origin` or an entry in `mobile_extra_origins`, its own minimum version and the operator's switch. The type is fixed when the attempt starts. After login the server allows only heartbeat, renewal, global chat and the operations in `MOBILE_OPS`, never private messages, Signal, voice or legacy actions. Any program can pose as a phone, so these limits apply regardless of what the client shows. See [phone sign-in](../../docs/mobile-login.md).
+A login with `client_type: "mobile"` skips the Windows file proof. It needs exactly one Origin, equal to `mobile_origin` or an entry in `mobile_extra_origins`, its own minimum version and the operator's switch. The type is fixed when the attempt starts. After login the server allows only heartbeat, renewal, global chat and the operations in `MOBILE_OPS`, never private messages, Signal or legacy actions. Any program can pose as a phone, so these limits apply regardless of what the client shows. See [phone sign-in](../../docs/mobile-login.md).
 
 ## Entry points
 
@@ -20,12 +20,12 @@ The two async dispatch maps must agree with `function_keys`. The receiver handle
 
 | Action | Authorization boundary |
 | --- | --- |
-| veus, create_user | Bootstrap credential, supported version, account/IP limits. Registration assigns basic privileges server-side. |
+| veus, create_user | Bootstrap credential, supported version, account/IP limits. `veus` spends one password check on unknown names too, so its timing does not reveal whether an account exists. `create_user` still does. Registration assigns basic privileges server-side. It refuses names that match an existing one apart from upper and lower case, reserved names such as `admin`, names starting with `[`, and characters that Unicode NFKC would change. |
 | set_user | Verified name on this socket, password recheck, version, ban and duplicate-session checks. |
 | renew_token, ping | Current session only. Rotation invalidates the previous credential. |
 | get_id, get_permission_level | Current account only. |
 | change_permission_level, kill_server | Legacy keys always deny, including for application admins. |
-| join_group_chat, leave_group_chat, message_group | In-memory group membership and subscription. The desktop joins and leaves global chat with these. `message_group` remains for clients without `social.global_send`. |
+| join_group_chat, leave_group_chat, message_group | In-memory group membership and subscription. The desktop joins and leaves global chat with these. `message_group` remains for clients without `social.global_send` and has the same limit of 4000 characters. |
 | social | Rechecks socket ownership and uses the authenticated account for database operations. See below. |
 
 ## Social operations

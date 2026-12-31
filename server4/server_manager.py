@@ -6,6 +6,7 @@ import re
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import time
+import unicodedata
 from typing import Any
 from websockets.exceptions import ConnectionClosed
 
@@ -14,7 +15,7 @@ import websockets
 import datapacket_manager as dp
 import server_utils as utils
 from data_contracts import build_session_profile, build_response
-from database_manager import (add_profile, add_user, db_add_user_profile, db_get_user_profile,
+from database_manager import (add_profile, add_user, db_add_user_profile, db_get_user_profile, db_name_taken,
                               get_session_socket, get_user, remove_connection_profiles, remove_user, remove_profile, server_pool)
 from group_manager import add_room_invite, disconnect_member
 from loads import config, runtime_settings
@@ -35,12 +36,16 @@ ACCESS_SECONDS = 3600
 SESSION_SECONDS = 86400
 AUTH = ("veus", "create_user", "set_user")
 KEEPALIVE = ("ping", "renew_token")
+# Each of these leaves a lasting row, some of them in other accounts' snapshots.
+LASTING = frozenset(("create", "channel", "voice_create", "invite", "request"))
+RESERVED = frozenset(("global", "admin", "administrator", "moderator", "owner", "server", "superapp", "support", "system"))
 CONVERSATION = frozenset(("history", "send", "mark_read", "edit", "delete"))
 # Everything a phone may do. New operations stay closed until reviewed for phones.
 MOBILE_OPS = CONVERSATION | {
     "sync", "global_history", "global_send", "request", "accept", "reject", "cancel", "unfriend",
     "create", "join", "decline", "leave", "invite", "revoke", "remove", "promote", "demote",
-    "rename_space", "channel", "rename_channel", "set_icon", "get_icon", "set_avatar", "get_avatars"}
+    "rename_space", "channel", "rename_channel", "set_icon", "get_icon", "set_avatar", "get_avatars",
+    "voice_create", "voice_join", "voice_leave"}
 
 
 def mobile_allowed(action: str, data: object) -> bool:
@@ -52,11 +57,9 @@ def mobile_allowed(action: str, data: object) -> bool:
 
 
 def mobile_snapshot(snapshot: dict) -> None:
-    """Leave out what phones cannot open: private message counts, Signal and voice channels."""
+    """Leave out what phones cannot open: private message counts and Signal."""
     snapshot.pop("signal_dm", None)
     snapshot["unread"] = {k: v for k, v in snapshot["unread"].items() if not k.startswith("dm:")}
-    for space in snapshot["spaces"]:
-        space.pop("voice_channels", None)
 
 
 @dataclass
@@ -106,6 +109,9 @@ class Session:
             limit = ("session", self.account, 10, 1) if action in KEEPALIVE else ("account", self.account, 30, 5)
             if not traffic.allow(*limit):
                 return "rate_limited"
+            op = data.get("op") if action == "social" and isinstance(data, dict) else None
+            if isinstance(op, str) and op.strip() in LASTING and not traffic.allow("lasting", self.account, 30, 1 / 20):
+                return "rate_limited"
             return ""
         name = data.get("username") if isinstance(data, dict) else None
         if action not in AUTH or not isinstance(name, str) or not name:
@@ -114,7 +120,7 @@ class Session:
             return "" if self.verified == name else "unauthorized"
         self.verified = ""
         if (not traffic.allow("auth_ip", self.ip, 20, 1)
-                or not traffic.allow("auth_name", traffic.key(name.casefold()), 6, 0.1)):
+                or not traffic.allow_login(traffic.key(name.casefold()), self.ip)):
             return "rate_limited"
         return ""
 
@@ -140,7 +146,7 @@ func_keys = config["function_keys"]
 async_function_keys = config["async_function_keys"]
 message_function_keys = config["message_function_keys"]
 recieve_timeout = 9 #timeout time for sending or recieving, gives time for users with high latency but also to not yield for too long
-standby_time = 60*5 #time you allow someone to be trying to login
+standby_time = 30 #time an unauthenticated connection may wait, clients send the login as soon as they connect
 timeout = 30 #heartbeat timout time, if a user doesnt ping the server within this time it disconnects
 
 
@@ -265,12 +271,13 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
             if not error and guard.mobile:
                 if guard.account and not mobile_allowed(function, msg):
                     error = "forbidden"
-                elif (function == "create_user" and not traffic.allow(
-                        "mobile_register", traffic.source(websocket, network=True), 3, 1 / 1200)):
+                elif function == "create_user" and not traffic.allow("mobile_register", guard.ip, 3, 1 / 1200):
                     error = "rate_limited"
             elif not error and function in AUTH and not operator_controls.approved_client(msg, guard.token, function):
                 guard.verified = ""
                 error = "build_required"
+            elif not error and function == "create_user" and not traffic.allow("register", guard.ip, 10, 1 / 600):
+                error = "rate_limited"
             if error:
                 if error == "rate_limited":
                     logger.warning("event=connection_throttled ref=%s", websocket.trace)
@@ -318,6 +325,7 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
             msg = response
             if function in ("veus", "create_user") and response == "1":
                 guard.verified = packet.data["username"]
+                traffic.remember(traffic.key(guard.verified.casefold()), guard.ip)
             if function == "set_user" and response == "True":
                 guard.account = traffic.key(packet.data["username"])
                 guard.deadline = int(time.time()) + SESSION_SECONDS
@@ -382,13 +390,14 @@ async def create_user(user_data, token): #userdata must be sent from the client 
     username = user_data["username"]
     password = user_data["password"]
     if (not isinstance(username, str) or username != username.strip() or not username.isprintable()
-            or not 0 < len(username) <= 200 or username.casefold() == "global"
+            or not 0 < len(username) <= 200 or username.casefold() in RESERVED
+            or username.startswith("[") or unicodedata.normalize("NFKC", username) != username
             or not isinstance(password, str) or not password):
         logger.info("event=registration_denied")
         return False  # The clients check this too, but an unofficial one may not.
     hashed_password = await utils.in_hash_thread(utils.hash_password, password)
     if utils.validate_token(token):
-        user = await db_get_user_profile(username)
+        user = await db_name_taken(username)
         if not user: #checks if user is registered, if not registered create user
             insert_result = await db_add_user_profile([username, hashed_password, "basic", "normal"])
             if not insert_result:

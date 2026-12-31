@@ -84,6 +84,40 @@ test("deafen cancels an unmute waiting for microphone permission", async () => {
   assert.ok(call.deaf && call.muted);
 });
 
+test("the call reports a lost microphone, blocked sound and reconnecting", async () => {
+  const events = [];
+  let locks = 0, plays = 0;
+  globalThis.document = { createElement: () => ({}), body: { append() {} } };
+  const call = new Call((event, info) => events.push([event, info]), () => {});
+  delete globalThis.document;
+  const { navigator } = globalThis;
+  Object.defineProperty(globalThis, "navigator", { configurable: true,
+    value: { wakeLock: { request: async () => (locks++, { released: false, release: async () => {} }) } } });
+  const room = { state: "connected", canPlaybackAudio: false, remoteParticipants: new Map(),
+    localParticipant: { name: "Maya", isMicrophoneEnabled: true }, startAudio: async () => { plays++; room.canPlaybackAudio = true; } };
+  try {
+    call.wake();
+    assert.equal(locks + plays, 0);
+    Object.assign(call, { connected: true, muted: false, deaf: false, room });
+    call.wake();
+    await settle();
+    assert.deepEqual([locks, plays, events.at(-1)[1].blocked, events.at(-1)[1].muted], [1, 1, false, false]);
+    call.wake();
+    await settle();
+    assert.equal(locks, 1); // Still held. iOS releases it when the app is hidden.
+    call.lock.released = true;
+    room.state = "reconnecting";
+    room.localParticipant.isMicrophoneEnabled = false;
+    call.wake();
+    await settle();
+    assert.equal(locks, 2);
+    const { muted, people, reconnecting } = events.at(-1)[1];
+    assert.deepEqual([muted, people[0].muted, reconnecting], [true, true, true]);
+  } finally {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: navigator });
+  }
+});
+
 beforeEach(() => serve());
 afterEach(() => (globalThis.WebSocket = original));
 

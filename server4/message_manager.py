@@ -99,6 +99,8 @@ async def message_group(data, token, *, auth_user: UserContext):
             room_id = profile["subscribed_room"]
             group = get_group(group)
             if group and room_id == group.name:
+                if msg and (not isinstance(msg, str) or len(msg) > 4000 or "\x00" in msg):
+                    return "message_group->Did not send message"  # Same limit as social.global_send.
                 await logg_message(profile, group.name, msg)
                 push_group(group, profile["name"], msg)
                 logger.info("event=message_sent")

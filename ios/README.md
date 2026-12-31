@@ -6,7 +6,7 @@ The isolated test setup supports registration, login, friends, invitations, glob
 
 **Direct messages are disabled.** Windows clients use a device-bound Signal identity. This preview cannot enroll a second device. The UI hides DM actions and the transport rejects private message operations locally. Never fall back to sending plaintext.
 
-The server decides what phones may do. It refuses direct messages, voice and unknown operations even if a modified client asks for them.
+The server decides what phones may do. It refuses direct messages and unknown operations even if a modified client asks for them.
 
 ## Run an isolated preview
 
@@ -28,12 +28,14 @@ The public site serves static runtime assets from `/var/www/superapp-ios/` at `/
 4. Scroll messages, the server rail and the channel menu, also while messages arrive. Swipe between chat and menu.
 5. Check that the top is sharp and the account bar touches the bottom edge, both before and after using the keyboard.
 6. Switch apps, return to the chat and check for duplicate messages. Test microphone permissions and audio separately.
+7. Call a Windows user from the Home Screen icon, on different networks. Check that you join muted, both hear each other after unmuting, and the volume is still fine once the microphone is on. Test **Deafen**, a headset, refusing the microphone and leaving.
+8. During a call, lock the phone for 10 seconds and for 3 minutes, switch apps, switch between Wi-Fi and mobile data, and take a phone call. Note whether audio continues, and that the app shows the true microphone state when you return.
 
 ## What differs from Windows
 
 - **One device at a time.** The server refuses a second login for the same account. Close SuperApp on the PC first.
 - **No notifications while closed.** iOS stops the app in the background. It reconnects when you return. If the server has not noticed the drop yet, that can take about 40 seconds.
-- **No voice yet.** The server hides voice channels from phones until calls are tested on a real iPhone.
+- **Voice** works like on Windows: join muted, then unmute. iOS asks for the microphone at the first unmute. The app keeps the screen on during a call, because locking the phone or switching apps can end it. If the connection drops, the app returns to the call within two minutes, always muted. Sometimes iOS wants a tap on **Tap to turn on sound**. The phone chooses speaker, earpiece or headset. There is no device picker.
 - **Swipe right** on a page to return to the menu and left on the menu to reopen the last page. The panes follow the finger. Start away from the screen edge, which belongs to Safari's own back gesture.
 - **Long press** a message to copy, edit or delete it. Emoji come from the iOS keyboard.
 - **The password stays in memory** for up to 24 hours so the app can reconnect by itself. It is never written to storage. The desktop client discards it after login.

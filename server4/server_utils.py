@@ -5,6 +5,7 @@ import logging
 import datetime
 from functools import lru_cache
 import random
+import secrets
 import time
 from typing import Any
 import uuid
@@ -29,6 +30,9 @@ async def in_hash_thread(work: Callable, *args: str) -> Any:
 def hash_password(password):
     """Hashes a password using Argon2."""
     return ph.hash(password)  # Returns a hashed password
+
+# Checked when a username is unknown, so the reply takes as long as for a real account.
+UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(32))
 
 def verify_password(stored_hash, provided_password):
     """Verifies a password against the stored hash."""

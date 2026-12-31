@@ -39,6 +39,7 @@ const ROLES = { owner: "Owner", admin: "Administrator", member: "Member" };
 const CHATS = ["dm", "channel", "global"];
 const THEMES = [["clean", "Clean"], ["filled", "Filled"], ["outlined", "Outlined"]]; // same keys as client/widgets.py
 const SESSION_MS = 24 * 60 * 60 * 1000;
+const REJOIN_MS = 2 * 60 * 1000; // how long a dropped call waits for the connection
 const RETRY = [0, 3, 6, 10, 15, 15, 20, 20];
 
 const app = document.querySelector("#app");
@@ -65,6 +66,7 @@ let fetching = new Set();
 let shown = ""; // last rendered snapshot
 let voice = null;
 let joining = null;
+let rejoin = null; // the call to return to after a lost connection
 const call = new Call(voiceEvent, () => session?.submit("voice_leave"));
 
 const settings = {
@@ -130,6 +132,7 @@ function ready(info) {
   shown = "";
   applySnapshot(info);
   if (!first && state.stream && !state.loaded) load();
+  if (rejoin) returnToVoice();
 }
 
 function disconnected({ code, registered }) {
@@ -140,6 +143,8 @@ function disconnected({ code, registered }) {
   clearInterval(reader);
   clearTimeout(refreshTimer);
   refreshTimer = null;
+  const channel = voice?.channel ?? joining;
+  if (channel) rejoin ??= { channel, deaf: voice?.deaf, until: Date.now() + REJOIN_MS };
   joining = null;
   call.hangUp(false, true);
   const resumable = state && account && Date.now() < account.until && ["network", "in_use", "rate_limited"].includes(code);
@@ -156,6 +161,7 @@ function disconnected({ code, registered }) {
 
 function resume() {
   if (document.hidden || !state || !account) return;
+  call.wake();
   if (session) return session.check();
   retries = 0;
   connect();
@@ -167,7 +173,7 @@ function signedOut(code) {
   clearTimeout(retryTimer);
   document.querySelectorAll("dialog").forEach((dialog) => dialog.close());
   if (depth) history.go(-depth);
-  state = editing = voice = joining = null;
+  state = editing = voice = joining = rejoin = null;
   side = null;
   opened = false;
   view = {};
@@ -267,7 +273,7 @@ function denied(info) {
     updateComposer();
   }
   if (op === "voice_join") {
-    joining = null;
+    joining = rejoin = null;
     call.hangUp(false, true);
   }
   if (op !== "sync") toast(ERRORS[code] || "Could not complete that action.", true);
@@ -512,8 +518,9 @@ function accountPanel() {
   person.append(...voiceButtons("round"), cog);
   return h("footer", { class: "in-call" },
     h("div", { class: "call" },
-      h("button", { class: "grow plain", onclick: () => joinVoice(voice.channel) },
-        h("strong", { class: "good" }, "Voice connected"),
+      h("button", { class: "grow plain", onclick: () => (voice.blocked ? call.unblock() : joinVoice(voice.channel)) },
+        h("strong", { class: voice.blocked || voice.reconnecting ? "" : "good" },
+          voice.reconnecting ? "Reconnecting…" : voice.blocked ? "Tap to turn on sound" : "Voice connected"),
         h("span", { class: "muted" }, `${voiceChannel()?.name || ""} / ${space?.name || ""}`)),
       h("button", { class: "round red", "aria-label": "Leave voice", onclick: () => call.hangUp() }, icon("leave"))),
     person);
@@ -638,7 +645,7 @@ function settingsPage() {
       h("span", { class: "muted" }, THEMES.find(([key]) => key === messageTheme())[1])),
     toggle("compact", "Compact messages", false),
     toggle("time", "Show timestamps", true),
-    h("p", { class: "muted note" }, "Messages arrive while SuperApp is open. Direct messages and voice are only available in the Windows app for now."),
+    h("p", { class: "muted note" }, "Messages arrive while SuperApp is open. Calls can end when the screen locks. Direct messages are only available in the Windows app for now."),
     oldIcon() && h("p", { class: "muted note" }, "Is the top of the screen blurred? Remove SuperApp from your Home Screen, open the link in Safari and add it again."),
     h("p", { class: "muted note" }, `SuperApp for iOS ${VERSION}`),
   ]];
@@ -963,11 +970,31 @@ async function joinVoice(channel) {
   try {
     await loadSdk();
   } catch {
-    joining = null;
+    joining = rejoin = null;
+    leaveVoicePage();
     render();
     return toast(ERRORS.voice_unavailable, true);
   }
-  if (joining === channel && !act("voice_join", { channel })) joining = null;
+  if (joining === channel && !act("voice_join", { channel })) {
+    joining = null;
+    call.hangUp(false, true);
+  }
+}
+
+// The server frees the seat when the chat connection drops, so ask for a new one. Always muted.
+function returnToVoice() {
+  const known = state.spaces.some((s) => s.voice_channels?.some((c) => c.id === rejoin.channel));
+  if (known && Date.now() < rejoin.until) return joinVoice(rejoin.channel);
+  rejoin = null;
+  leaveVoicePage();
+  render();
+  toast("The call ended while you were away.");
+}
+
+function leaveVoicePage() {
+  if (state?.page !== "voice") return;
+  if (wide.matches) navigate("channel", { channel: state.space.channels[0].id });
+  else goBack();
 }
 
 function voiceEvent(event, info) {
@@ -980,15 +1007,19 @@ function voiceEvent(event, info) {
   if (event === "voice_end") {
     voice = null;
     if (!state) return;
+    if (online) rejoin = null;
     if (info.failed) toast(ERRORS.voice_unavailable, true);
-    if (state.page === "voice") {
-      if (wide.matches) navigate("channel", { channel: state.space.channels[0].id });
-      else goBack();
-    }
+    if (!rejoin) leaveVoicePage();
     return render();
   }
   voice = info;
-  if (first && state) navigate("voice", { space: info.space });
+  if (first && rejoin) {
+    const { deaf } = rejoin;
+    rejoin = null;
+    toast("Back in the call. Your microphone is muted.");
+    if (deaf) call.toggleDeafen();
+    render();
+  } else if (first && state) navigate("voice", { space: info.space });
   else update();
 }
 
@@ -1001,8 +1032,14 @@ function voiceButtons(style) {
 }
 
 function voicePage() {
+  if (!voice && rejoin) {
+    const stop = () => { rejoin = null; leaveVoicePage(); render(); };
+    return ["Voice", null, h("div", { class: "voice" }, empty("Reconnecting to the call…"),
+      !joining && h("button", { onclick: stop }, "Leave"))];
+  }
   if (!voice) return ["Voice", null, empty("This call has ended.")];
   return [voiceChannel()?.name || "Voice", null, h("div", { class: "voice" },
+    voice.reconnecting && h("p", { class: "muted note" }, "Reconnecting…"),
     voice.blocked && h("button", { class: "primary", onclick: () => call.unblock() }, "Tap to turn on sound"),
     h("div", { class: "tiles" }, voice.people.map((p) => h("div", { class: p.speaking ? "speaker speaking" : "speaker" },
       avatar(p.name), h("strong", {}, p.name), h("span", { class: p.speaking ? "good" : "muted" }, p.muted ? "Muted" : p.speaking ? "Speaking" : "Listening")))),

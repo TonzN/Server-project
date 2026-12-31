@@ -212,6 +212,12 @@ async def db_get_user_profile(conn, username):
 
 
 @with_db_connection
+async def db_name_taken(conn, username: str) -> bool:
+    """Treat names that differ only in upper and lower case as the same. Errors reach the caller."""
+    return bool(await conn.fetchval("SELECT true FROM users WHERE lower(username) = lower($1) LIMIT 1", username))
+
+
+@with_db_connection
 async def db_find_user_profile(conn, username):
     """Find user profile in database. Connected by the pool manager\n
        username = username of the user to find\n

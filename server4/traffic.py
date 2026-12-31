@@ -35,16 +35,17 @@ class Traffic:
         self.secret = secrets.token_bytes(32)
         self.active = {}
         self.buckets = {}
+        self.known = {}
         self.sweep = 0.0
 
     def key(self, value: str) -> bytes:
         """Pseudonymize a network address or account for short-lived counters."""
         return hmac.digest(self.secret, value.encode(), "sha256")
 
-    def source(self, ws: object, network: bool = False) -> bytes:
+    def source(self, ws: object) -> bytes:
         """Trust only the overwritten header from the local reverse proxy.
 
-        One IPv6 subscriber controls a whole /64, so network groups those addresses.
+        One IPv6 subscriber controls a whole /64, so those addresses share every limit.
         """
         peer = ip_address(ws.remote_address[0])
         if peer.is_loopback:
@@ -55,7 +56,7 @@ class Traffic:
                 except ValueError:
                     pass
         peer = getattr(peer, "ipv4_mapped", None) or peer
-        if network and peer.version == 6:
+        if peer.version == 6:
             peer = ip_network((peer, 64), strict=False)
         return self.key(str(peer))
 
@@ -72,6 +73,20 @@ class Traffic:
         left = min(burst, left + (now - last) * rate)
         self.buckets[index] = (max(0, left - 1) if left >= 1 else left, now, max(300, burst / rate))
         return left >= 1
+
+    def allow_login(self, name: bytes, ip: bytes) -> bool:
+        """Limit guesses per account. Strangers cannot use up the allowance of a network that has signed in."""
+        pair = name + ip
+        if pair in self.known:
+            return self.allow("auth_known", pair, 6, 0.1)
+        return self.allow("auth_name", name, 6, 0.1)
+
+    def remember(self, name: bytes, ip: bytes) -> None:
+        """Note a correct password from this network. The oldest entries go first, and a restart clears all."""
+        self.known.pop(name + ip, None)
+        self.known[name + ip] = True
+        if len(self.known) > 10000:
+            del self.known[next(iter(self.known))]
 
     def enter(self, ip: bytes) -> bool:
         """Limit connection churn independently from simultaneous sessions."""

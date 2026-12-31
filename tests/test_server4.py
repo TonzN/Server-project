@@ -82,6 +82,12 @@ class SocketAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             replies = [guard.check(ws, action, token, []) for action in ("ping", "renew_token") * 5]
             self.assertEqual(replies, [""] * 10)
             self.assertEqual(guard.check(ws, "ping", token, []), "rate_limited")
+            guard = server.Session(b"fixture", token, account=b"other", deadline=2**40)
+            with patch.object(server.traffic, "allow", wraps=server.traffic.allow) as allow:
+                guard.check(ws, "social", token, {"op": " invite "})
+                guard.check(ws, "social", token, {"op": "send"})
+                guard.check(ws, "social", token, {"op": ["invite"]})
+            self.assertEqual([call.args[0] for call in allow.call_args_list], ["account", "lasting", "account", "account"])
 
     async def test_consecutive_requests(self) -> None:
         """Handle queued requests in order without a fixed pause between them."""
@@ -163,12 +169,17 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
             """Look up a synthetic account."""
             return self.users.get(name)
 
+        async def taken(name: str) -> bool:
+            """Compare without case, like the database query."""
+            return name.lower() in map(str.lower, self.users)
+
         import security_manager
         self.controls = server.operator_controls
         items = [patch.object(server, "traffic", server.Traffic()),
                  patch.object(server.utils, "runtime_settings",
                               return_value={"SERVER4_JWT_SECRET": secrets.token_urlsafe(48)}),
                  patch.object(server, "db_get_user_profile", find), patch.object(server, "db_add_user_profile", add),
+                 patch.object(server, "db_name_taken", taken),
                  patch.object(security_manager, "db_get_user_profile", find), patch.object(server, "social", social),
                  patch.object(self.controls, "banned", AsyncMock(return_value=False)),
                  patch.object(self.controls, "mobile", dict(login=True, register=True)),
@@ -215,7 +226,7 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call(client, "ping", []), "pong")
         self.assertEqual(await self.call(client, "join_group_chat", ["global"]), "join_group_chat->success")
         snapshot = (await self.call(client, "social", {"op": "sync"}))["result"]
-        self.assertEqual(snapshot, {"unread": {"global": [1, 2]}, "spaces": [{"id": 1}]})
+        self.assertEqual(snapshot, {"unread": {"global": [1, 2]}, "spaces": [{"id": 1, "voice_channels": []}]})
         other = await self.connect(self.origin)
         self.assertEqual(await self.call(other, "veus", self.phone(password="wrong")), "0")
         await client[0].close()
@@ -231,7 +242,7 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
         denied = [dict(op=op, user="bob", id=1, body="x", sealed="2.x") for op in sorted(server.CONVERSATION)]
         denied += [dict(op=op, channel=1, user="bob") for op in sorted(server.CONVERSATION)]
         denied += [dict(op=op, channel=1, space=1, name="x", user="bob") for op in
-                   ("signal_publish", "signal_bundle", "voice_join", "voice_leave", "voice_create", "future", " send ", "", None)]
+                   ("signal_publish", "signal_bundle", "future", "voice_kick", " send ", "", None)]
         denied += [[], "sync", None, {"op": ["sync"]}, {"op": "mark_read", "global": True, "user": "bob"}]
         with patch.object(server.traffic, "allow", return_value=True):
             for turn in range(2):
@@ -302,13 +313,15 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_phone_registration(self) -> None:
         """Three accounts per network, with reserved and misleading names refused by the server."""
-        for name in ("Global", " ada", "ada\u202e", "", "x" * 201, 5):
+        for name in ("Global", " ada", "ada\u202e", "", "x" * 201, 5, "Admin", "[global]ada", "a\u3164", "\uff41da"):
             self.assertFalse(await server.create_user(dict(username=name, password="fixture"), "token"))
         self.assertFalse(await server.create_user(dict(username="ada", password=""), "token"))
         self.assertEqual(self.users, {})
         for name, answer in (("a", "1"), ("b", "1"), ("c", "1"), ("d", "rate_limited")):
             self.assertEqual(await self.call(await self.connect(self.origin), "create_user", self.phone(name)), answer)
         self.assertNotIn("d", self.users)
+        self.assertEqual(str(await server.create_user(dict(username="A", password="fixture"), self.token())), "False")
+        self.assertEqual(await server.create_user(dict(username="\u00c5se", password="fixture"), self.token()), 1)
         limits = server.Traffic()
         with patch("traffic.time.monotonic", return_value=100) as clock:
             self.assertEqual([limits.allow("mobile_register", b"x", 3, 1 / 1200) for _ in range(4)], [True] * 3 + [False])
@@ -319,10 +332,43 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
         ws = Mock()
         ws.request.headers.get_all.return_value = []
         ws.remote_address = ("2001:db8::1", 1)
-        first = limits.source(ws, network=True), limits.source(ws)
+        first = limits.source(ws)
         ws.remote_address = ("2001:db8::2", 1)
-        self.assertEqual(first[0], limits.source(ws, network=True))
-        self.assertNotEqual(first[1], limits.source(ws))
+        self.assertEqual(first, limits.source(ws))
+        ws.remote_address = ("2001:db8:0:1::2", 1)
+        self.assertNotEqual(first, limits.source(ws))
+
+    @staticmethod
+    def token() -> str:
+        """A valid bootstrap credential."""
+        return server.utils.generate_token()
+
+    async def test_windows_registration(self) -> None:
+        """The Windows path has its own budget per network, checked after the file proof."""
+        def data(name: str) -> dict:
+            """Credentials as the desktop sends them."""
+            return dict(username=name, password="fixture", client_version="0.5.0")
+
+        self.assertEqual(await self.call(await self.connect(), "create_user", data("x")), "build_required")
+        with patch.object(self.controls, "approved_client", return_value=True):
+            for number in range(11):
+                reply = await self.call(await self.connect(), "create_user", data(f"w{number}"))
+                self.assertEqual(reply, "1" if number < 10 else "rate_limited")
+        self.assertEqual(len(self.users), 10)
+
+    async def test_login_lockout(self) -> None:
+        """Guesses from strangers are limited together, and never lock out a network that has signed in."""
+        limits = server.Traffic()
+        name, home = limits.key("ada"), limits.key("home")
+        with patch("traffic.time.monotonic", return_value=100):
+            limits.remember(name, home)
+            guesses = [limits.allow_login(name, limits.key(str(n))) for n in range(8)]
+            self.assertEqual(guesses, [True] * 6 + [False] * 2)
+            self.assertEqual([limits.allow_login(name, home) for _ in range(7)], [True] * 6 + [False])
+            self.assertTrue(limits.allow_login(limits.key("bob"), home))
+        for number in range(10001):
+            limits.remember(name, limits.key(str(number)))
+        self.assertEqual(len(limits.known), 10000)
 
     async def test_phone_events(self) -> None:
         """Activity in a private conversation is not announced to phones."""
@@ -530,7 +576,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         """Deny registration when PostgreSQL refuses an insert, and never choose the ID."""
         with patch.object(server.utils, "hash_password", return_value="dummy"), \
              patch.object(server.utils, "validate_token", return_value=True), \
-             patch.object(server, "db_get_user_profile", return_value=None), \
+             patch.object(server, "db_name_taken", return_value=False), \
              patch.object(server, "db_add_user_profile", return_value=None) as insert:
             result = await server.create_user({"username": "ada", "password": "fixture"}, "token")
         self.assertIs(result, False)
@@ -551,6 +597,21 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
              patch("security_manager.db_get_user_profile", return_value={"permission_level": "basic"}) as lookup:
             self.assertEqual(await get_permission_level([], "token"), "basic")
             lookup.assert_awaited_once_with("ada")
+            for failure in (dict(side_effect=OSError("private detail")), dict(return_value=None)):
+                with patch("security_manager.db_get_user_profile", **failure):
+                    self.assertEqual(await get_permission_level([], "token"),
+                                     "get_permission_level->Error retrieving permission level")
+
+    async def test_unknown_user(self) -> None:
+        """An unknown name costs one password check, like a wrong password, and never signs in."""
+        utils = server.utils
+        known = {"password": utils.hash_password("fixture")}
+        for account, password, answer in ((known, "wrong", 0), (known, "fixture", 1), (None, "wrong", 0)):
+            with patch("security_manager.db_get_user_profile", return_value=account), \
+                    patch.object(utils, "get_user_profile", return_value=False), \
+                    patch.object(utils, "verify_password", wraps=utils.verify_password) as verify:
+                self.assertEqual(await server.verify_user(dict(username="ada", password=password), "token"), answer)
+                verify.assert_called_once()
 
     async def test_pool_failure_prevents_listening(self) -> None:
         pool_manager = Mock(initialize=AsyncMock())
@@ -678,6 +739,18 @@ class DispatchAndRoomTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await messages.message_group(["global", "hello"], "token"), "Sent message to global")
         self.assertEqual(steps, ["store", [good]])
         self.assertEqual(set(group.users), {"ada", "bob"})
+
+    async def test_legacy_global_limit(self) -> None:
+        """The old global action refuses what social.global_send refuses, before storing anything."""
+        session = {"name": "ada", "subscribed_room": "global"}
+        with patch("auth_context.get_user_profile", return_value=session), \
+                patch.object(messages, "db_add_message", new_callable=AsyncMock) as insert:
+            for body in ("x" * 4001, "a\x00", 5, ["x"], None):
+                self.assertEqual(await messages.message_group(["global", body], "token"),
+                                 "message_group->Did not send message")
+            insert.assert_not_awaited()
+            self.assertEqual(await messages.message_group(["global", "x" * 4000], "token"), "Sent message to global")
+            insert.assert_awaited_once()
 
     async def test_push_failure(self) -> None:
         """A notification error after saving still counts as sent, and the rest are notified."""

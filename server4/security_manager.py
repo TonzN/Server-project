@@ -26,6 +26,7 @@ async def verify_user(user_data, token):
                 else:
                     return 0
             return 2 # token already in use/user already logged in
+        await utils.in_hash_thread(utils.verify_password, utils.UNKNOWN_USER_HASH, password)
     except Exception as e:
         logger.warning("event=verify_user_failed error=%s", type(e).__name__)
     return 0
@@ -41,7 +42,8 @@ async def get_permission_level(msg, token, *, auth_user: UserContext):
             permission_level = userfile["permission_level"]
             return permission_level
         except Exception as e:
-            return f"get_permission_level->Error retrieving permission level {e}"
+            logger.warning("event=get_permission_level_failed error=%s", type(e).__name__)
+            return "get_permission_level->Error retrieving permission level"
     
     return "change_permission_level->Unverfied token"
 

@@ -40,7 +40,7 @@ After [login](authentication.md), send `action="social"` with a unique request t
 | `voice_create` | `space`, `name` | Owner or admin adds a voice channel to a server |
 | `voice_join`, `voice_leave` | `channel` to join, nothing to leave | Reserve a seat and get a [LiveKit](../../ops/livekit/README.md) ticket, or release it |
 
-Phones may use every operation here except voice, Signal and anything addressed to `user` under `history`, `send`, `mark_read`, `edit` and `delete`.
+Phones may use every operation here except Signal and anything addressed to `user` under `history`, `send`, `mark_read`, `edit` and `delete`.
 
 ## Space settings and presence
 

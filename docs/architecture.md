@@ -52,7 +52,7 @@ A desktop client opens one WebSocket per session. Nginx terminates TLS for `wss:
 - **Thread boundary.** [worker.py](../client/worker.py) runs an asyncio loop in a Qt worker thread. UI actions enter a queue through `call_soon_threadsafe`. Qt signals carry results back to the UI thread.
 - **Network boundary.** [transport.py](../client/transport.py) owns the socket and serializes requests. A single reader distinguishes solicited replies from unsolicited events. [contracts.py](../client/contracts.py) encodes packets, unpacks envelopes and turns structured failures into client error codes.
 
-The [iPhone and iPad web app](../ios/README.md) is a separate JavaScript client using the same WebSocket protocol. It has no DMs or voice yet. The server applies its own [limits to phones](mobile-login.md).
+The [iPhone and iPad web app](../ios/README.md) is a separate JavaScript client using the same WebSocket protocol. It has no DMs yet. The server applies its own [limits to phones](mobile-login.md).
 
 The app keeps drafts in memory per conversation. It clears an unchanged submitted draft after acknowledgement. A draft is not an offline delivery queue. A network failure can leave the sender unsure whether a write completed. The client does not replay unconfirmed messages automatically.
 
@@ -186,7 +186,7 @@ erDiagram
 | Space member | Read the space's full history, post in its channels and leave |
 | Space admin | Also invite, revoke invitations, remove ordinary members and create channels in a server |
 | Space owner | Also promote and demote admins and remove admins. Ownership transfer and owner departure are not implemented |
-| Phone session | Friends, groups, servers, text channels and global chat. No DMs, voice or Signal operations |
+| Phone session | Friends, groups, servers, text and voice channels and global chat. No DMs or Signal operations |
 | Application admin | Global account label independent of space roles. No management privileges over WebSocket |
 | SSH operator | Deploy tested code, stop the service, change account roles, ban or unban an account, end a selected session |
 

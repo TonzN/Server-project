@@ -49,7 +49,7 @@ export class Call {
       this.deaf = false;
       const update = () => this.#snapshot();
       for (const event of ["ParticipantConnected", "ParticipantDisconnected", "TrackUnpublished", "TrackMuted",
-        "TrackUnmuted", "ActiveSpeakersChanged", "AudioPlaybackStatusChanged", "Reconnected"]) {
+        "TrackUnmuted", "ActiveSpeakersChanged", "AudioPlaybackStatusChanged", "Reconnecting", "SignalReconnecting", "Reconnected"]) {
         room.on(RoomEvent[event], update);
       }
       room.on(RoomEvent.TrackPublished, (publication) => {
@@ -127,6 +127,13 @@ export class Call {
     this.room?.startAudio().then(() => this.#snapshot()).catch(() => {});
   }
 
+  // Back on screen: iOS has released the screen lock and may have paused the sound.
+  wake() {
+    if (!this.connected) return;
+    this.#awake();
+    this.unblock();
+  }
+
   // failed: the call dropped. released: the chat session is gone and took the seat with it.
   hangUp(failed = false, released = false) {
     const room = this.room;
@@ -146,6 +153,7 @@ export class Call {
   // Locking the phone ends the call, so keep the screen on where iOS allows it.
   async #awake() {
     const room = this.room;
+    if (this.lock && !this.lock.released) return;
     try {
       const lock = await navigator.wakeLock?.request("screen");
       if (room !== this.room) await lock?.release();
@@ -158,11 +166,13 @@ export class Call {
   #snapshot() {
     if (!this.connected) return;
     const local = this.room.localParticipant;
+    // The SDK mutes a microphone it could not reopen, for example after a phone call.
+    if (!this.muted && !this.pendingMic && local.isMicrophoneEnabled === false) this.muted = true;
     const people = [local, ...this.room.remoteParticipants.values()].map((person) => {
       const muted = person === local ? this.muted : !person.isMicrophoneEnabled;
       return { name: person.name || person.identity, muted, speaking: !muted && person.isSpeaking };
     });
     this.emit("voice", { space: this.space, channel: this.channel, people, muted: this.muted, deaf: this.deaf,
-      blocked: !this.room.canPlaybackAudio });
+      blocked: !this.room.canPlaybackAudio, reconnecting: this.room.state !== "connected" });
   }
 }
