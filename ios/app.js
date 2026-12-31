@@ -1072,7 +1072,8 @@ function loginView(register = null, error = "", user = "") {
     const name = form.username.value.trim(), password = form.password.value;
     const problem = !name || !password ? "Enter your username and password."
       : register && name === "global" ? "That username is reserved. Choose another one."
-        : register && password !== form.confirm.value ? "Passwords do not match." : "";
+        : register && [...password].length < 4 ? "Use at least 4 characters in your password."
+          : register && password !== form.confirm.value ? "Passwords do not match." : "";
     alert.textContent = problem;
     alert.hidden = !problem;
     if (problem || account) return;

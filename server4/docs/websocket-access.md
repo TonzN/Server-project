@@ -20,7 +20,7 @@ The two async dispatch maps must agree with `function_keys`. The receiver handle
 
 | Action | Authorization boundary |
 | --- | --- |
-| veus, create_user | Bootstrap credential, supported version, account/IP limits. `veus` spends one password check on unknown names too, so its timing does not reveal whether an account exists. `create_user` still does. Registration assigns basic privileges server-side. It refuses names that match an existing one apart from upper and lower case, reserved names such as `admin`, names starting with `[`, and characters that Unicode NFKC would change. |
+| veus, create_user | Bootstrap credential, supported version, account/IP limits. `veus` spends one password check on unknown names too, so its timing does not reveal whether an account exists. `create_user` still does. Registration assigns basic privileges server-side and requires a password of at least four characters. Older accounts keep theirs. It refuses names that match an existing one apart from upper and lower case, reserved names such as `admin`, names starting with `[`, and characters that Unicode NFKC would change. |
 | set_user | Verified name on this socket, password recheck, version, ban and duplicate-session checks. |
 | renew_token, ping | Current session only. Rotation invalidates the previous credential. |
 | get_id, get_permission_level | Current account only. |

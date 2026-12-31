@@ -9,6 +9,7 @@ import time
 from websockets.asyncio.server import broadcast
 
 logger = logging.getLogger(__name__)
+GUESSES = 60  # Wrong passwords per account and day, counted across all unfamiliar networks.
 BACKLOG = 2**23  # Twice the largest message the desktop accepts.
 
 
@@ -36,6 +37,7 @@ class Traffic:
         self.active = {}
         self.buckets = {}
         self.known = {}
+        self.misses = {}
         self.sweep = 0.0
 
     def key(self, value: str) -> bytes:
@@ -79,7 +81,22 @@ class Traffic:
         pair = name + ip
         if pair in self.known:
             return self.allow("auth_known", pair, 6, 0.1)
-        return self.allow("auth_name", name, 6, 0.1)
+        return self.allow("auth_name", name, 6, 0.1) and self.guesses_left(name) >= 1
+
+    def guesses_left(self, name: bytes) -> float:
+        """Refill the daily allowance evenly. Short passwords would not survive a limit per minute alone."""
+        left, last = self.misses.get(name, (GUESSES, 0.0))
+        return min(GUESSES, left + (time.monotonic() - last) * GUESSES / 86400)
+
+    def missed(self, name: bytes, ip: bytes) -> None:
+        """Count a wrong password, except from a network that has signed in to this account."""
+        if name + ip in self.known:
+            return
+        left = self.guesses_left(name)
+        self.misses.pop(name, None)
+        self.misses[name] = max(0, left - 1), time.monotonic()
+        if len(self.misses) > 20000:
+            del self.misses[next(iter(self.misses))]
 
     def remember(self, name: bytes, ip: bytes) -> None:
         """Note a correct password from this network. The oldest entries go first, and a restart clears all."""

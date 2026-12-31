@@ -87,7 +87,12 @@ class SocketAuthorizationTests(unittest.IsolatedAsyncioTestCase):
                 guard.check(ws, "social", token, {"op": " invite "})
                 guard.check(ws, "social", token, {"op": "send"})
                 guard.check(ws, "social", token, {"op": ["invite"]})
-            self.assertEqual([call.args[0] for call in allow.call_args_list], ["account", "lasting", "account", "account"])
+                guard.check(ws, "message_group", token, ["global", "x"])
+                guard.check(ws, "social", token, {"op": "history "})
+                guard.check(ws, "social", token, {"op": "sync"})
+            self.assertEqual([call.args[0] for call in allow.call_args_list],
+                             ["account", "lasting", "account", "writes", "account", "account", "writes",
+                              "account", "pages", "account"])
 
     async def test_consecutive_requests(self) -> None:
         """Handle queued requests in order without a fixed pause between them."""
@@ -315,7 +320,8 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
         """Three accounts per network, with reserved and misleading names refused by the server."""
         for name in ("Global", " ada", "ada\u202e", "", "x" * 201, 5, "Admin", "[global]ada", "a\u3164", "\uff41da"):
             self.assertFalse(await server.create_user(dict(username=name, password="fixture"), "token"))
-        self.assertFalse(await server.create_user(dict(username="ada", password=""), "token"))
+        for password in ("", "abc", "\u00e6\u00f8\u00e5", None, ["a"] * 4):
+            self.assertFalse(await server.create_user(dict(username="ada", password=password), "token"))
         self.assertEqual(self.users, {})
         for name, answer in (("a", "1"), ("b", "1"), ("c", "1"), ("d", "rate_limited")):
             self.assertEqual(await self.call(await self.connect(self.origin), "create_user", self.phone(name)), answer)
@@ -344,7 +350,7 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
         return server.utils.generate_token()
 
     async def test_windows_registration(self) -> None:
-        """The Windows path has its own budget per network, checked after the file proof."""
+        """Both client types share one budget per network, checked after the file proof."""
         def data(name: str) -> dict:
             """Credentials as the desktop sends them."""
             return dict(username=name, password="fixture", client_version="0.5.0")
@@ -355,6 +361,46 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
                 reply = await self.call(await self.connect(), "create_user", data(f"w{number}"))
                 self.assertEqual(reply, "1" if number < 10 else "rate_limited")
         self.assertEqual(len(self.users), 10)
+        self.assertEqual(await self.call(await self.connect(self.origin), "create_user", self.phone("p")), "rate_limited")
+
+    async def test_password_length(self) -> None:
+        """New accounts need four characters. Older accounts with shorter passwords still sign in."""
+        self.assertEqual(await self.call(await self.connect(self.origin), "create_user", self.phone(password="abc")), "False")
+        self.assertEqual(await self.call(await self.connect(self.origin), "create_user", self.phone(password="abcd")), "1")
+        self.users["old"] = dict(id="old", username="old", password=server.utils.hash_password("x"), permission_level="basic")
+        client = await self.connect(self.origin)
+        self.assertEqual(await self.call(client, "veus", self.phone("old", password="x")), "1")
+        self.assertIn("token", await self.call(client, "set_user", self.phone("old", password="x")))
+
+    async def test_daily_guesses(self) -> None:
+        """Wrong passwords from unfamiliar networks share a daily budget. Correct ones and known networks do not use it."""
+        limits = server.Traffic()
+        name, home, other = limits.key("ada"), limits.key("home"), limits.key("other")
+        with patch("traffic.time.monotonic", return_value=1000) as clock:
+            limits.remember(name, home)
+            for number in range(traffic.GUESSES):
+                clock.return_value += 10
+                self.assertTrue(limits.allow_login(name, limits.key(str(number))))
+                limits.missed(name, limits.key(str(number)))
+                limits.missed(name, home)
+            clock.return_value += 60
+            self.assertFalse(limits.allow_login(name, other))
+            self.assertTrue(limits.allow_login(name, home))
+            self.assertTrue(limits.allow_login(limits.key("bob"), other))
+            clock.return_value += 86400 / traffic.GUESSES
+            self.assertTrue(limits.allow_login(name, other))
+            limits.missed(name, other)
+            clock.return_value += 60
+            self.assertFalse(limits.allow_login(name, other))
+            for number in range(20001):
+                limits.missed(limits.key(str(number)), other)
+        self.assertEqual(len(limits.misses), 20000)
+        with patch.object(server.traffic, "missed") as missed:
+            await self.call(await self.connect(self.origin), "create_user", self.phone())
+            await self.call(await self.connect(self.origin), "veus", self.phone())
+            missed.assert_not_called()
+            await self.call(await self.connect(self.origin), "veus", self.phone(password="wrong"))
+            missed.assert_called_once()
 
     async def test_login_lockout(self) -> None:
         """Guesses from strangers are limited together, and never lock out a network that has signed in."""

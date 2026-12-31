@@ -33,8 +33,11 @@ Send `social` with `{"op":"mark_read","channel":42,"id":123}`. Replace `channel`
 | IP credential attempts | 20 | 1/s |
 | Username credential attempts | 6 | 6/min |
 | Same, from a network that has signed in to that account | 6 | 6/min |
-| New Windows accounts per IP | 10 | 1 per 10 min |
-| New phone accounts per IP | 3 | 1 per 20 min |
+| Wrong passwords per account from other networks | 60 | 60/day |
+| Messages sent, edited or deleted per account | 15 | 1/s |
+| History pages per account | 20 | 2/s |
+| New accounts per IP, all clients | 10 | 1 per 10 min |
+| New phone accounts per IP, counted in the limit above too | 3 | 1 per 20 min |
 | `create`, `channel`, `voice_create`, `invite` and `request` per account | 30 | 1 per 20 s |
 
-The listener allows at most 40 simultaneous sessions per IP and 100 total, with a 64 KiB inbound message limit. `ping` and `renew_token` have their own bucket, so a busy chat cannot end the session. The server reads the next request as soon as it has answered the previous one. Account or login excess returns `rate_limited`. Connection and packet excess can close with code 1008. IPv6 addresses in the same /64 count as one IP. A connection has 30 seconds to start signing in. Networks that have signed in to an account keep their own login allowance until restart, so guesses from elsewhere cannot lock the owner out there. The proxy must overwrite `X-Real-IP`. Only loopback peers are trusted. Rate counters use HMAC identifiers with a per-process random secret. Idle buckets expire after five minutes on the next sweep. Counters reset on restart. These controls run after the WebSocket upgrade. Floods that saturate the network or proxy require upstream controls.
+The listener allows at most 40 simultaneous sessions per IP and 100 total, with a 64 KiB inbound message limit. `ping` and `renew_token` have their own bucket, so a busy chat cannot end the session. The server reads the next request as soon as it has answered the previous one. Account or login excess returns `rate_limited`. Connection and packet excess can close with code 1008. IPv6 addresses in the same /64 count as one IP. A connection has 30 seconds to start signing in. Networks that have signed in to an account keep their own login allowance until restart, so guesses from elsewhere cannot lock the owner out there. PostgreSQL ends application queries after 10 seconds and idle transactions after 30. The proxy must overwrite `X-Real-IP`. Only loopback peers are trusted. Rate counters use HMAC identifiers with a per-process random secret. Idle buckets expire after five minutes on the next sweep. Counters reset on restart. These controls run after the WebSocket upgrade. Floods that saturate the network or proxy require upstream controls.

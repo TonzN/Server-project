@@ -47,6 +47,9 @@ async def setup_db_connectionpool():
             database=settings["SERVER4_DB_NAME"],
             user=settings["SERVER4_DB_USER"],
             password=settings["SERVER4_DB_PASSWORD"],
+            command_timeout=15,
+            # PostgreSQL itself ends slow queries and forgotten transactions, so none can hold the pool.
+            server_settings={"statement_timeout": "10000", "idle_in_transaction_session_timeout": "30000"},
         )
         return pool
         

@@ -1,8 +1,8 @@
 # SuperApp desktop client
 
-[Download 0.5.0 for Windows x64](https://github.com/TonzN/Server-project/releases/tag/v0.5.0) · [See the demo](../README.md) · [Understand the system](../docs/architecture.md)
+[Download 0.6.5 for Windows x64](https://github.com/TonzN/Server-project/releases/tag/v0.6.5) · [See the demo](../README.md) · [Understand the system](../docs/architecture.md)
 
-Open `SuperApp-0.5.0.exe`. Close older windows before signing in with the same account. Server 4 requires 0.5.0 or newer. Builds up to 0.2.0 cannot update themselves, so download the current version once. The source is at 0.6.0, the next release.
+Open `SuperApp-0.6.5.exe`. Close older windows before signing in with the same account. Server 4 requires 0.6.0 or newer. Builds up to 0.2.0 cannot update themselves, so download the current version once.
 
 ## First session
 
@@ -85,13 +85,13 @@ The [builder](../tools/build_client.py) writes `dist/SuperApp-<version>.exe`. Ke
 .\.venv\Scripts\python.exe -m tools.sign_client
 ```
 
-Without `--minimum`, the tool signs the floor from `server4/config.json`. Pass the live minimum instead, for example `--minimum 0.5.0`. The [signing tool](../tools/sign_client.py) requires the publisher's existing Windows account and DPAPI-protected private key outside Git. Upload the EXE and `dist/SuperApp-Windows.json` together to a GitHub release tagged `v<version>`. Do not modify the files after signing.
+Without `--minimum`, the tool signs the floor from `server4/config.json`. Pass the live minimum instead, for example `--minimum 0.6.0`. The [signing tool](../tools/sign_client.py) requires the publisher's existing Windows account and DPAPI-protected private key outside Git. Upload the EXE and `dist/SuperApp-Windows.json` together to a GitHub release tagged `v<version>`. Do not modify the files after signing.
 
 Leave **Minimum** blank to keep the current login requirement. After publication the panel verifies the public signed manifest and executable, then activates the minimum over SSH for new logins without restarting. If activation fails, retry in the same panel session. See [release verification](../docs/architecture.md#releases-and-verification).
 
 ## Release admission
 
-Release 0.5.0 turned on file verification. Registration and login on the live service need an official Windows build from 0.5.0 onward. No manual device approval is required. If a published build is rejected, check the panel activation result before publishing again. See [file verification and limitations](../server4/docs/websocket-access.md).
+Release 0.5.0 turned on file verification. Registration and login on the live service need an official Windows build at or above the live minimum. No manual device approval is required. If a published build is rejected, check the panel activation result before publishing again. See [file verification and limitations](../server4/docs/websocket-access.md).
 
 ## Voice and profiles
 

@@ -84,8 +84,8 @@ beholde paneløkten åpen og trykke **Retry minimum**. Kontroller ny innlogging 
 
 1. Push ønsket kode til `dev-build`. Velg prosjektmappen i **Deployment**.
    Klienten bygges fra siste pushede commit. Denne må også finnes lokalt.
-2. Under **Releases** velger du versjon (neste er `0.6.0`), valgfritt navn og notater.
-   **Minimum** angir eldste klient som får fortsette. La feltet stå tomt for å beholde dagens krav, `0.5.0`. Bruk samme nummer som den nye versjonen for å kreve oppdateringen. Da stenges eldre klienter ute. Endrer du kravet, må du bygge og signere på nytt.
+2. Under **Releases** velger du versjon (høyere enn `0.6.5`), valgfritt navn og notater.
+   **Minimum** angir eldste klient som får fortsette. La feltet stå tomt for å beholde dagens krav, som er `0.6.0` i de publiserte versjonene. Bruk samme nummer som den nye versjonen for å kreve oppdateringen. Da stenges eldre klienter ute. Endrer du kravet, må du bygge og signere på nytt.
    **Test release** er på som standard. Testutgaver vises også i oppdateringsdialogen.
 3. **Build & sign** tester og bygger i en midlertidig kopi. Versjonen endres bare i kopien.
    Windows-nøkkelen signerer oppdateringsfilen. **Open build** viser resultatet lokalt.
@@ -162,7 +162,7 @@ endringer, sjekk `git diff` før du fortsetter.
 
 | Jeg vil | Kjør i PowerShell | Hva skjer på Ubuntu? |
 | --- | --- | --- |
-| Åpne klienten | Start den publiserte `SuperApp-0.5.0.exe` | Kobler til ved innlogging. Klienten fra kildekode avvises. Se [klientguiden](client/README.md). |
+| Åpne klienten | Start den publiserte `SuperApp-0.6.5.exe` | Kobler til ved innlogging. Klienten fra kildekode avvises. Se [klientguiden](client/README.md). |
 | Teste en liten endring raskt | `.\.venv\Scripts\python.exe tests/server4_report.py` | Ingenting. Testene som krever Ubuntu hoppes over. |
 | Teste alt, inkludert database og innlogging | `python run_server.py --test` | Tester en midlertidig kopi. Den installerte serveren kan kjøre samtidig. |
 | Sjekke SSH og installerte Python-moduler | `python run_server.py --check` | Leser installert kode. Sjekker verken nye lokale endringer, database eller om serveren kjører. |
@@ -235,7 +235,7 @@ utvikling. Se [driftsguiden](server4/docs/drift.md) for tilgang og feilsøking.
 3. Vent på **Listening** i panelet. Du kan lukke terminalen når kommandoen er ferdig.
 4. Gjenta når du vil installere nye endringer. **Start server** alene synkroniserer ikke kode.
 
-Bruk [SuperApp 0.5.0 eller nyere](client/README.md) mot
+Bruk [SuperApp 0.6.0 eller nyere](client/README.md) mot
 `wss://vps-5510.onecom-cloud.one/ws`. Du trenger ingen tunnel.
 Eldre klienter kan koble til, men serveren avviser innlogging og registrering.
 

@@ -57,6 +57,9 @@ class Window(LoginView, NavigationView, ChatView, VoiceView, ListViews, QMainWin
         if self.registering and user == "global":
             self.notice("That username is reserved. Choose another one.")
             return
+        if self.registering and len(password) < 4:
+            self.notice("Use at least 4 characters in your password.")
+            return
         if self.registering and password != self.confirm_password.text():
             self.notice("Passwords do not match.")
             self.confirm_password.selectAll()

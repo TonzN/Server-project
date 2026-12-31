@@ -6,17 +6,18 @@ Read this first, then [AGENTS.md](AGENTS.md). The only place that tracks release
 
 | Part | State |
 | --- | --- |
-| Next version | 0.6.0, set in `client/__init__.py`. Not built or published. Adds client performance work and message box themes. The server gains phone sign-in |
-| Published client | [0.5.0](https://github.com/TonzN/Server-project/releases/tag/v0.5.0), built from `6a1db57`. Its signed minimum is 0.5.0 |
-| Live login policy | Minimum 0.5.0 with file checks enforced. Source clients cannot sign in to the live service |
-| Server | Deployed by the owner on 2026-12-31 at 02:25 UTC from the local folder: `01c31ef` plus the uncommitted phone voice and login timing edits |
-| Security limits | Built locally after that deployment, not deployed. IPv6 grouping, Windows registration limit, name rules, login lockout and [other limits](server4/docs/session-and-unread.md#traffic-limits). Offline suite passed, PostgreSQL suite not run. No migration |
+| Next version | Must be above 0.6.5. `client/__init__.py` still says 0.6.0, but the panel sets the version when building |
+| Published client | [0.6.5](https://github.com/TonzN/Server-project/releases/tag/v0.6.5), built from `01c31ef`, uses nord-chat.no. Its signed minimum is 0.6.0. 0.6.0 came from `32656ce` and uses the old address |
+| Live login policy | Minimum 0.6.0 according to the signed releases, check it in the panel, with file checks enforced. Source clients cannot sign in to the live service |
+| Server | `3941e2f`, deployed by the owner on 2026-12-31 at 02:32 UTC. Includes phone voice, IPv6 grouping, registration limits, name rules and login lockout |
+| Security limits | Built locally, not deployed: at least four password characters for new accounts, one account limit shared by Windows and phones, a daily limit on wrong passwords, message and history [limits](server4/docs/session-and-unread.md#traffic-limits) and PostgreSQL timeouts. Local suites passed, PostgreSQL suite not run. No migration. The clear password message also needs the iPhone app and a new Windows build |
+| Nginx | Limits per address since 2026-12-31, set in `/etc/nginx/conf.d/limits.conf`. Refused requests get status 429 |
 | SSH | Keys only since 2026-12-31, set in `/etc/ssh/sshd_config.d/10-keys-only.conf` |
 | Migrations | 001–009. Nothing newer is pending |
-| Phones | [Phone sign-in](docs/mobile-login.md) is on the server, and the [web app](ios/README.md) at `/app/` was published on 2026-12-31 and matches `3c5b99e`. The owner still saw a blurred top. A follow-up fix for the top and the page height was published at 01:36 UTC from uncommitted `ios/app.js`, `ios/style.css` and `ios/index.html`, without the nord-chat.no edits. Not confirmed on the iPhone yet. The owner signed in and sent messages from a real iPhone on 2026-12-31. No DMs or voice. That test was before the current files, which add swiping, touch highlights, box themes and fixes for scrolling, the blurred top and the account bar |
-| Phone voice | The server part is deployed, the iPhone app may not be published. The server opens `voice_create`, `voice_join` and `voice_leave` to phones, and `ios/` handles sound, screen lock and dropped calls. No migration. Real iPhone audio is untested |
-| Address | nord-chat.no is live on the same server (85.190.97.54) since 2026-12-31 with its own certificate. `/app/` and the `/ws` handshake work there. The server accepts phone sign-in from nord-chat.no since the deployment at 02:25 UTC, not yet confirmed on a phone. Client 0.6.0 uses nord-chat.no. vps-5510.onecom-cloud.one must stay |
-| Unverified | Two-person audible call, [Signal DMs](docs/signal-dms.md) on two PCs, the current `ios/` changes on a real iPhone, restore of a real archive |
+| Phones | [Phone sign-in](docs/mobile-login.md), registration and voice were open on 2026-12-31. The [web app](ios/README.md) at `/app/` matches `3941e2f`. The owner confirmed sign-in, messages, nord-chat.no and the fixed top edge on a real iPhone. No DMs |
+| Phone voice | Deployed. The owner had a clear call between two iPhones on 2026-12-31. A call between iPhone and Windows is untested |
+| Address | nord-chat.no is live on the same server (85.190.97.54) with its own certificate, for `/app/` and `/ws`. vps-5510.onecom-cloud.one must stay for older clients and Home Screen icons |
+| Unverified | A call that includes a Windows PC, [Signal DMs](docs/signal-dms.md) on two PCs, restore of a real archive |
 
 `minimum_client_version` in `server4/config.json` is a floor of 0.2.4, not the live minimum. The panel sets the live one per release. Raising it blocks older clients and it cannot be lowered. Phones have a separate version, `VERSION` in `ios/protocol.js`, checked against `minimum_mobile_version`.
 

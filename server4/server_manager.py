@@ -38,6 +38,10 @@ AUTH = ("veus", "create_user", "set_user")
 KEEPALIVE = ("ping", "renew_token")
 # Each of these leaves a lasting row, some of them in other accounts' snapshots.
 LASTING = frozenset(("create", "channel", "voice_create", "invite", "request"))
+# Stored messages are pushed to every member, and history pages are the largest replies.
+WRITES = frozenset(("send", "global_send", "edit", "delete"))
+PAGES = frozenset(("history", "global_history"))
+PASSWORD_MIN = 4  # New accounts only. Older accounts keep their passwords.
 RESERVED = frozenset(("global", "admin", "administrator", "moderator", "owner", "server", "superapp", "support", "system"))
 CONVERSATION = frozenset(("history", "send", "mark_read", "edit", "delete"))
 # Everything a phone may do. New operations stay closed until reviewed for phones.
@@ -110,7 +114,10 @@ class Session:
             if not traffic.allow(*limit):
                 return "rate_limited"
             op = data.get("op") if action == "social" and isinstance(data, dict) else None
-            if isinstance(op, str) and op.strip() in LASTING and not traffic.allow("lasting", self.account, 30, 1 / 20):
+            op = op.strip() if isinstance(op, str) else ""
+            if ((op in LASTING and not traffic.allow("lasting", self.account, 30, 1 / 20))
+                    or ((op in WRITES or action == "message_group") and not traffic.allow("writes", self.account, 15, 1))
+                    or (op in PAGES and not traffic.allow("pages", self.account, 20, 2))):
                 return "rate_limited"
             return ""
         name = data.get("username") if isinstance(data, dict) else None
@@ -276,7 +283,8 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
             elif not error and function in AUTH and not operator_controls.approved_client(msg, guard.token, function):
                 guard.verified = ""
                 error = "build_required"
-            elif not error and function == "create_user" and not traffic.allow("register", guard.ip, 10, 1 / 600):
+            # Both client types share this one, since a program can claim to be either.
+            if not error and function == "create_user" and not traffic.allow("register", guard.ip, 10, 1 / 600):
                 error = "rate_limited"
             if error:
                 if error == "rate_limited":
@@ -326,6 +334,8 @@ async def client_recieve_handler(websocket, loop, recieve_timout, guard: Session
             if function in ("veus", "create_user") and response == "1":
                 guard.verified = packet.data["username"]
                 traffic.remember(traffic.key(guard.verified.casefold()), guard.ip)
+            elif function == "veus":
+                traffic.missed(traffic.key(packet.data["username"].casefold()), guard.ip)
             if function == "set_user" and response == "True":
                 guard.account = traffic.key(packet.data["username"])
                 guard.deadline = int(time.time()) + SESSION_SECONDS
@@ -392,7 +402,7 @@ async def create_user(user_data, token): #userdata must be sent from the client 
     if (not isinstance(username, str) or username != username.strip() or not username.isprintable()
             or not 0 < len(username) <= 200 or username.casefold() in RESERVED
             or username.startswith("[") or unicodedata.normalize("NFKC", username) != username
-            or not isinstance(password, str) or not password):
+            or not isinstance(password, str) or len(password) < PASSWORD_MIN):
         logger.info("event=registration_denied")
         return False  # The clients check this too, but an unofficial one may not.
     hashed_password = await utils.in_hash_thread(utils.hash_password, password)

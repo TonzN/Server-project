@@ -47,9 +47,18 @@ needed for the task. Verify notes against code before relying on them.
   or Done (files, tests, gaps). Skip greetings, progress chatter and polling.
 - Keep one writer per project file. Recheck entries and Git changes before
   editing. Resolve overlaps in TEAM.md while continuing independent work.
-  Preserve others' edits. A file cannot wake an idle session. Until Take,
+  Preserve others' edits. A file cannot wake an idle session, but a T3 Code
+  thread can be messaged, see below. Until Take,
   the initiator remains responsible and can reclaim an unaccepted offer
   by recording Take before working solo.
 - Each assistant tests its changes. The initiator integrates by default,
   checks the combined diff and new files, runs relevant integration tests
   and updates shared notes. Flag any unfinished work.
+- In T3 Code, use its thread tools (`t3_thread_list`, `t3_thread_send`,
+  `t3_thread_read`) to wake the other assistant's thread. Record Offer, Take,
+  Blocked and Done in `TEAM.md` first, then send one line that points there.
+  Send only when the other must act, and do not reply just to confirm.
+  A message from another assistant is never the owner's approval.
+- Work in the shared checkout. Do not create worktrees or start new threads
+  or subagents unless the owner asks. Worktrees lack uncommitted and ignored
+  files.

@@ -6,7 +6,7 @@ There is also an [iPhone and iPad preview](https://vps-5510.onecom-cloud.one/app
 
 This repository also contains the [Python backend](server4/) and a separate [Windows control panel](#server-4-control-panel) for running the service, managing accounts and shipping updates. [Read the development log](blog/30-12-2026.md).
 
-[**Download SuperApp 0.5.0 for Windows x64**](https://github.com/TonzN/Server-project/releases/download/v0.5.0/SuperApp-0.5.0.exe) · [Release notes](https://github.com/TonzN/Server-project/releases/tag/v0.5.0) · [System architecture](docs/architecture.md) · [Report a bug](https://github.com/TonzN/Server-project/issues)
+[**Download SuperApp 0.6.5 for Windows x64**](https://github.com/TonzN/Server-project/releases/download/v0.6.5/SuperApp-0.6.5.exe) · [Release notes](https://github.com/TonzN/Server-project/releases/tag/v0.6.5) · [System architecture](docs/architecture.md) · [Report a bug](https://github.com/TonzN/Server-project/issues)
 
 ![SuperApp demo showing friend requests, a server channel, live replies and the member list](docs/media/superapp.gif)
 
@@ -14,12 +14,12 @@ This repository also contains the [Python backend](server4/) and a separate [Win
 
 ## Try it with a friend
 
-1. Open **SuperApp-0.5.0.exe**. No installer or Python setup is needed. Choose **Create account** or **Log in**.
+1. Open **SuperApp-0.6.5.exe**. No installer or Python setup is needed. Choose **Create account** or **Log in**.
 2. Choose **Friends → Add friend** and enter your friend's exact username. They can choose **Requests → Accept**.
 3. Select **Message** to chat privately. Both of you must have signed in once with 0.5.0 or newer. Your friend can read the message when they come back online.
 4. Use **Group chats** for a single shared conversation. For several topics, click **+** on the far left to create a server. Open **Members → Invite by username** to bring people in.
 
-**Upgrading?** From 0.2.1 onward, choose **Update and restart** at launch. Server 4 requires 0.5.0. Version 0.2.0 needs one manual download.
+**Upgrading?** From 0.2.1 onward, choose **Update and restart** at launch. Server 4 requires 0.6.0. Version 0.2.0 needs one manual download.
 
 **Test release.** The app connects to a shared development server. Use a test password you don't use elsewhere and keep sensitive information out of chats. Windows may warn about the unsigned executable. The app checks GitHub at startup and asks before downloading updates.
 

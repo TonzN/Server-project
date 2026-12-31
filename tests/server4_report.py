@@ -38,6 +38,8 @@ SECTIONS = {
         "phone_and_windows": "Kravet til Windows-klienten står, og klienttypen kan ikke byttes underveis",
         "phone_registration": "Registreringsgrense per nett og avviste brukernavn",
         "windows_registration": "Registreringsgrense per nett også på Windows",
+        "password_length": "Nye kontoer krever fire tegn, gamle passord virker fortsatt",
+        "daily_guesses": "Døgngrense for passordgjetting fra ukjente nett",
         "login_lockout": "Fremmede kan ikke låse en konto ute fra sitt vanlige nett",
         "phone_switches": "Mobilbryterne er av fra start og huskes etter omstart",
         "phone_events": "Private samtaler varsles ikke til mobil",
